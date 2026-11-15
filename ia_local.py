@@ -31,33 +31,52 @@ def _chamar_ollama(prompt: str, system: str, temperature: float) -> str:
 
 def _chamar_gemini(prompt: str, system: str, temperature: float) -> str:
     api_key = None
+    # Tenta pegar dos Secrets do Streamlit (Nuvem)
     try:
         if "GEMINI_API_KEY" in st.secrets:
             api_key = st.secrets["GEMINI_API_KEY"]
     except Exception:
         pass
     
+    # Se não achou nos secrets, tenta do banco (Local)
     if not api_key:
         api_key = get_config("gemini_api_key")
 
     if not api_key:
         raise ValueError("Chave Gemini não configurada (nem nos Secrets, nem no Banco).")
 
-    url = f"https://generativelanguage.googleapis.com/v1beta/models/gemini-2.0-flash:generateContent?key={api_key}"
+    # URL da API (sem o parâmetro ?key=)
+    url = "https://generativelanguage.googleapis.com/v1beta/models/gemini-2.0-flash:generateContent"
+    
+    # A chave AQ. deve ir no cabeçalho, não na URL
+    headers = {
+        "Content-Type": "application/json",
+        "x-goog-api-key": api_key 
+    }
+    
     payload = {
         "systemInstruction": {"parts": [{"text": system}]},
         "contents": [{"parts": [{"text": prompt}]}],
         "generationConfig": {"temperature": temperature}
     }
-    r = requests.post(url, json=payload, timeout=60)
+    
+    # Faz a requisição passando o headers
+    r = requests.post(url, json=payload, headers=headers, timeout=60)
     r.raise_for_status()
-    return r.json()["candidates"][0]["content"]["parts"][0]["text"].strip()
+    
+    # Extrai a resposta
+    try:
+        return r.json()["candidates"][0]["content"]["parts"][0]["text"].strip()
+    except (KeyError, IndexError) as e:
+        raise RuntimeError(f"Resposta inesperada da API Gemini: {r.text}") from e
 
 def _chamar(prompt: str, system: str = "", temperature: float = 0.2) -> str:
     try:
+        # Tenta Ollama primeiro (local)
         return _chamar_ollama(prompt, system, temperature)
     except Exception as e:
         print(f"⚠️ Ollama indisponível ({e}). Usando Gemini...")
+        # Se falhar, tenta a nuvem
         return _chamar_gemini(prompt, system, temperature)
 
 def _extrair_json(raw: str) -> dict:
