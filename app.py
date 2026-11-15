@@ -1,4 +1,4 @@
-# app.py — Painel COADI-SPI-GAEB (Portátil + Login + Consulta Livre IA)
+# app.py — Painel COADI-SPI-GAEB (Portátil + Senha + Consulta Livre IA)
 import os
 import base64
 from pathlib import Path
@@ -7,48 +7,22 @@ import streamlit as st
 # ==================================================================
 # BLOCO DE AUTENTICAÇÃO (SENHA SIMPLES VIA SECRETS)
 # ==================================================================
-senha_correta = st.secrets.get("SENHA_APP", "coadi2026") # Padrão se não achar no secrets
+senha_correta = st.secrets.get("SENHA_APP", "coadi2026")
 
 if "autenticado" not in st.session_state:
     st.session_state.autenticado = False
 
 if not st.session_state.autenticado:
     st.title("Acesso Restrito")
-    senha = st.text_input("Digite a senha de acesso:", type="password")
+    st.write("Por favor, digite a senha para acessar o painel COADI-SPI-GAEB.")
+    senha = st.text_input("Senha:", type="password")
     if st.button("Entrar"):
         if senha == senha_correta:
             st.session_state.autenticado = True
             st.rerun()
         else:
             st.error("Senha incorreta.")
-    st.stop()
-# ==================================================================
-# # Importações do projeto
-from banco import 
-
-# ==================================================================
-# ==================================================================
-# BLOCO DE AUTENTICAÇÃO (MODO SEGURO - À PROVA DE FALHAS)
-# ==================================================================
-try:
-    # Tenta ler o status do usuário
-    logged_in = st.user.is_logged_in
-except (KeyError, AttributeError):
-    # Se der erro, significa que o secrets.toml não foi lido corretamente
-    logged_in = False
-
-if not logged_in:
-    st.title("Acesso Restrito")
-    st.warning("⚠️ O sistema de login não está configurado corretamente nos Secrets do Streamlit Cloud.")
-    st.write("Verifique a aba 'Settings' > 'Secrets' no painel do Streamlit e reinicie o app.")
-    
-    if st.button("Tentar Login com Google"):
-        try:
-            st.login()
-        except Exception as e:
-            st.error(f"Erro ao tentar login: {e}")
-    
-    st.stop()  # Interrompe o carregamento do app
+    st.stop()  # Interrompe o carregamento do app até logar
 # ==================================================================
 
 # Importações do projeto
@@ -101,13 +75,13 @@ st.markdown("""
 </style>
 """, unsafe_allow_html=True)
 
-# Barra Lateral
-st.sidebar.write(f"Logado como: **{st.user.email}**")
-if st.sidebar.button("Sair"):
-    st.logout()
-
+# Barra Lateral (Logout Simples)
 st.sidebar.title("COADI-SPI-GAEB")
 st.sidebar.caption(f"📁 `{BASE_DIR.name}`")
+if st.sidebar.button("Sair do Sistema"):
+    st.session_state.autenticado = False
+    st.rerun()
+
 menu = st.sidebar.radio("Menu", ["🏠 Início (Cards)", "⚙️ Configurações", "📚 Modelos Oficiais"])
 
 if "aba_atual" not in st.session_state: st.session_state["aba_atual"] = "home"
