@@ -5,14 +5,27 @@ from pathlib import Path
 import streamlit as st
 
 # ==================================================================
-# BLOCO DE AUTENTICAÇÃO (Mantido)
+# BLOCO DE AUTENTICAÇÃO (MODO SEGURO - À PROVA DE FALHAS)
 # ==================================================================
-if not st.user.is_logged_in:
+try:
+    # Tenta ler o status do usuário
+    logged_in = st.user.is_logged_in
+except (KeyError, AttributeError):
+    # Se der erro, significa que o secrets.toml não foi lido corretamente
+    logged_in = False
+
+if not logged_in:
     st.title("Acesso Restrito")
-    st.write("Por favor, faça login para acessar o painel COADI-SPI-GAEB.")
-    if st.button("Login com Google"):
-        st.login()
-    st.stop()
+    st.warning("⚠️ O sistema de login não está configurado corretamente nos Secrets do Streamlit Cloud.")
+    st.write("Verifique a aba 'Settings' > 'Secrets' no painel do Streamlit e reinicie o app.")
+    
+    if st.button("Tentar Login com Google"):
+        try:
+            st.login()
+        except Exception as e:
+            st.error(f"Erro ao tentar login: {e}")
+    
+    st.stop()  # Interrompe o carregamento do app
 # ==================================================================
 
 # Importações do projeto
@@ -45,7 +58,7 @@ def get_base64_image(image_path):
         return ""
 
 img_sei = get_base64_image(PASTA_IMAGENS / "sei.png")
-img_duvidas = get_base64_image(PASTA_IMAGENS / "duvidas.png") # Salve uma imagem de interrogação com esse nome
+img_duvidas = get_base64_image(PASTA_IMAGENS / "duvidas.png")
 
 # CSS Customizado
 st.markdown("""
@@ -113,10 +126,7 @@ elif st.session_state["aba_atual"] == "duvidas":
     st.header("💬 Consulta Livre / Dúvidas IA")
     st.write("Tire dúvidas sobre licitações (Lei 14.133/21), normas do SEI-RN, ou peça para gerar pareceres, TFDs, TRs e relatórios. Você pode anexar imagens e PDFs.")
     
-    # Campo de texto livre
     pergunta = st.text_area("Digite sua dúvida ou comando:", height=150, placeholder="Ex: Analise este anexo e faça um parecer jurídico sobre a dispensa de licitação...")
-    
-    # Upload de múltiplos arquivos
     anexos = st.file_uploader("Anexe prints, PDFs ou documentos (opcional)", type=["pdf", "png", "jpg", "jpeg", "txt"], accept_multiple_files=True)
     
     if st.button("Enviar para a IA", type="primary"):
@@ -125,8 +135,6 @@ elif st.session_state["aba_atual"] == "duvidas":
         else:
             with st.spinner("Analisando documentos e consultando a base de conhecimento..."):
                 texto_contexto = ""
-                
-                # Lê os anexos (se houver)
                 if anexos:
                     st.write("📎 **Anexos processados:**")
                     for arq in anexos:
@@ -140,7 +148,6 @@ elif st.session_state["aba_atual"] == "duvidas":
                         else:
                             st.info(f"A IA não consegue ler o texto de '{arq.name}' (é uma imagem), mas ela pode responder com base na sua dúvida escrita.")
                 
-                # Monta o prompt final
                 prompt_final = f"""
                 Você é um especialista em licitações públicas (Lei 14.133/21), contratos administrativos e no sistema SEI-RN.
                 O usuário da COADI-SPI-GAEB precisa de ajuda com o seguinte:
@@ -155,11 +162,9 @@ elif st.session_state["aba_atual"] == "duvidas":
                 
                 try:
                     resposta = _chamar(prompt_final, system="Você é um assistente jurídico e administrativo sênior.")
-                    
                     st.markdown("### 📝 Resposta da IA")
                     st.write(resposta)
                     
-                    # Botão para baixar a resposta
                     st.download_button(
                         label="💾 Baixar Resposta em .txt",
                         data=resposta.encode('utf-8'),
