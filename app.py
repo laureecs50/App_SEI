@@ -23,6 +23,9 @@ if not st.session_state.autenticado:
             st.error("Senha incorreta.")
     st.stop()
 # ==================================================================
+# # Importações do projeto
+from banco import 
+
 # ==================================================================
 # ==================================================================
 # BLOCO DE AUTENTICAÇÃO (MODO SEGURO - À PROVA DE FALHAS)
