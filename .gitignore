@@ -1,17 +1,15 @@
-# Ambiente Python
+ # Ambiente Python
 .venv/
 __pycache__/
 *.pyc
 *.pyo
 *.pyd
-.pytest_cache/
-*.egg-info/
 
 # Segredos
 .env
 .streamlit/secrets.toml
 
-# Banco e PDFs (dados reais do SEI — LGPD)
+# Banco e PDFs
 dados/*.db
 dados/*.db-journal
 dados/*.db-wal
@@ -33,7 +31,10 @@ desktop.ini
 # VS Code
 .vscode/
 
-# Mantém os placeholders das pastas
+# Lixo (remover depois)
+.gitkeep.txt
+
+# Mantém os placeholders
 !pdfs_processos/.gitkeep
 !dados/.gitkeep
 !templates/.gitkeep
