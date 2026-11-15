@@ -4,15 +4,26 @@ import base64
 from pathlib import Path
 import streamlit as st
 
-# Força a instalação do httpx se não existir (workaround para bug do Streamlit Cloud)
-try:
-    import httpx
-except ImportError:
-    import subprocess
-    import sys
-    subprocess.check_call([sys.executable, "-m", "pip", "install", "httpx"])
-    import httpx
+# ==================================================================
+# BLOCO DE AUTENTICAÇÃO (SENHA SIMPLES VIA SECRETS)
+# ==================================================================
+senha_correta = st.secrets.get("SENHA_APP", "coadi2026") # Padrão se não achar no secrets
 
+if "autenticado" not in st.session_state:
+    st.session_state.autenticado = False
+
+if not st.session_state.autenticado:
+    st.title("Acesso Restrito")
+    senha = st.text_input("Digite a senha de acesso:", type="password")
+    if st.button("Entrar"):
+        if senha == senha_correta:
+            st.session_state.autenticado = True
+            st.rerun()
+        else:
+            st.error("Senha incorreta.")
+    st.stop()
+# ==================================================================
+# ==================================================================
 # ==================================================================
 # BLOCO DE AUTENTICAÇÃO (MODO SEGURO - À PROVA DE FALHAS)
 # ==================================================================
