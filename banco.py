@@ -1,159 +1,127 @@
-# banco.py — SQLite unificado em C:\App_SEI\dados\coadi.db
+# banco.py — Camada de dados do App_SEI (Portátil)
 import sqlite3
 from pathlib import Path
-from utils import agora
+from datetime import datetime
 
-# CAMINHO FIXO — fora do OneDrive
-BASE_DIR = Path(r"C:\App_SEI")
-DB = BASE_DIR / "dados" / "coadi.db"
+# Descobre a pasta do projeto automaticamente
+BASE_DIR = Path(__file__).resolve().parent
+DB_PATH = BASE_DIR / "dados" / "coadi.db"
 
-# Proteção: se 'dados' existir como ARQUIVO residual, remove antes de criar a pasta
-if DB.parent.exists() and not DB.parent.is_dir():
-    DB.parent.unlink()
-DB.parent.mkdir(parents=True, exist_ok=True)
-
-
-def conectar():
-    conn = sqlite3.connect(DB)
+def _conectar():
+    DB_PATH.parent.mkdir(parents=True, exist_ok=True)
+    conn = sqlite3.connect(DB_PATH)
     conn.row_factory = sqlite3.Row
     return conn
 
-
 def inicializar():
-    with conectar() as c:
-        c.executescript("""
+    conn = _conectar()
+    cur = conn.cursor()
+    cur.execute("""
         CREATE TABLE IF NOT EXISTS processos (
-            id INTEGER PRIMARY KEY AUTOINCREMENT,
-            numero TEXT UNIQUE,
-            data_coleta TEXT,
-            texto TEXT,
-            resumo TEXT,
-            tema TEXT,
-            urgencia TEXT,
-            status TEXT DEFAULT 'coletado',
-            atribuido_cpf INTEGER DEFAULT 1,
-            caminho_pdf TEXT,
-            hash_pdf TEXT
-        );
-
-        CREATE TABLE IF NOT EXISTS tramitacoes (
-            id INTEGER PRIMARY KEY AUTOINCREMENT,
-            numero_processo TEXT,
-            unidade TEXT,
-            data TEXT,
-            tipo TEXT,
-            concluida INTEGER DEFAULT 0,
-            FOREIGN KEY(numero_processo) REFERENCES processos(numero)
-        );
-
+            id INTEGER PRIMARY KEY AUTOINCREMENT, numero TEXT UNIQUE NOT NULL,
+            id_procedimento TEXT, texto TEXT, resumo TEXT, tema TEXT, urgencia TEXT,
+            status TEXT, caminho_pdf TEXT, hash_pdf TEXT, atribuido INTEGER DEFAULT 1,
+            analisado INTEGER DEFAULT 0, data_coleta TEXT, origem TEXT DEFAULT 'robo'
+        )
+    """)
+    cur.execute("""
         CREATE TABLE IF NOT EXISTS analises (
-            id INTEGER PRIMARY KEY AUTOINCREMENT,
-            numero_processo TEXT,
-            proximos_passos TEXT,
-            erros_encontrados TEXT,
-            resolvivel_no_setor TEXT,
-            fora_do_setor TEXT,
-            minuta_gerada TEXT,
-            destino_sugerido TEXT,
-            assinatura_necessaria TEXT,
-            data_analise TEXT
-        );
-
+            id INTEGER PRIMARY KEY AUTOINCREMENT, numero_processo TEXT NOT NULL,
+            resumo TEXT, proximos_passos TEXT, erros_encontrados TEXT,
+            resolvivel_no_setor TEXT, fora_do_setor TEXT, destino_sugerido TEXT,
+            assinatura_necessaria TEXT, minuta_gerada TEXT, modelo_ia TEXT, data_analise TEXT
+        )
+    """)
+    cur.execute("""
+        CREATE TABLE IF NOT EXISTS tramitacoes (
+            id INTEGER PRIMARY KEY AUTOINCREMENT, numero_processo TEXT NOT NULL,
+            unidade TEXT, tipo TEXT, data TEXT, concluida INTEGER DEFAULT 0
+        )
+    """)
+    cur.execute("""
         CREATE TABLE IF NOT EXISTS modelos (
-            id INTEGER PRIMARY KEY AUTOINCREMENT,
-            nome TEXT,
-            tipo TEXT,
-            caminho TEXT,
-            conteudo TEXT,
-            data_importacao TEXT
-        );
-        """)
+            id INTEGER PRIMARY KEY AUTOINCREMENT, nome TEXT UNIQUE NOT NULL,
+            tipo TEXT, caminho_arquivo TEXT, conteudo TEXT, data_importacao TEXT
+        )
+    """)
+    cur.execute("""
+        CREATE TABLE IF NOT EXISTS configuracoes (
+            chave TEXT PRIMARY KEY, valor TEXT
+        )
+    """)
+    conn.commit()
+    conn.close()
 
+def salvar_processo(numero, texto=None, resumo=None, tema=None, urgencia=None, caminho_pdf=None, hash_pdf=None, atribuido=True, id_procedimento=None, status=None, origem="robo"):
+    conn = _conectar()
+    cur = conn.cursor()
+    cur.execute("""
+        INSERT INTO processos (numero, id_procedimento, texto, resumo, tema, urgencia, status, caminho_pdf, hash_pdf, atribuido, data_coleta, origem)
+        VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+        ON CONFLICT(numero) DO UPDATE SET texto=excluded.texto, resumo=excluded.resumo, tema=excluded.tema, urgencia=excluded.urgencia, status=excluded.status, caminho_pdf=excluded.caminho_pdf, hash_pdf=excluded.hash_pdf, atribuido=excluded.atribuido, data_coleta=excluded.data_coleta, origem=excluded.origem
+    """, (numero, id_procedimento, texto, resumo, tema, urgencia, status, str(caminho_pdf) if caminho_pdf else None, hash_pdf, 1 if atribuido else 0, datetime.now().isoformat(), origem))
+    conn.commit()
+    conn.close()
 
-def salvar_processo(numero, texto, resumo, tema, urgencia, caminho_pdf, hash_pdf, atribuido=True):
-    with conectar() as c:
-        c.execute("""INSERT INTO processos
-            (numero, data_coleta, texto, resumo, tema, urgencia, caminho_pdf, hash_pdf, atribuido_cpf)
-            VALUES (?,?,?,?,?,?,?,?,?)
-            ON CONFLICT(numero) DO UPDATE SET
-              texto=excluded.texto, resumo=excluded.resumo,
-              tema=excluded.tema, urgencia=excluded.urgencia,
-              caminho_pdf=excluded.caminho_pdf, hash_pdf=excluded.hash_pdf
-        """, (numero, agora(), texto, resumo, tema, urgencia, str(caminho_pdf), hash_pdf, 1 if atribuido else 0))
-
+def listar_processos(atribuido=None):
+    conn = _conectar(); cur = conn.cursor()
+    if atribuido is None: cur.execute("SELECT * FROM processos ORDER BY data_coleta DESC")
+    else: cur.execute("SELECT * FROM processos WHERE atribuido = ? ORDER BY data_coleta DESC", (1 if atribuido else 0,))
+    rows = [dict(r) for r in cur.fetchall()]; conn.close(); return rows
 
 def ja_analisado(numero):
-    with conectar() as c:
-        r = c.execute("SELECT status FROM processos WHERE numero=?", (numero,)).fetchone()
-        return r and r["status"] == "analisado"
+    conn = _conectar(); cur = conn.cursor()
+    cur.execute("SELECT 1 FROM analises WHERE numero_processo = ? LIMIT 1", (numero,))
+    existe = cur.fetchone() is not None; conn.close(); return existe
 
+def marcar_analisado(numero):
+    conn = _conectar(); cur = conn.cursor()
+    cur.execute("UPDATE processos SET analisado = 1 WHERE numero = ?", (numero,))
+    conn.commit(); conn.close()
 
-def marcar_analisado(numero: str):
-    """Marca o processo como analisado para o robô pular nas próximas execuções."""
-    with conectar() as c:
-        c.execute("UPDATE processos SET status='analisado' WHERE numero=?", (numero,))
-
-
-def listar_processos(atribuido: bool | None = None):
-    sql = "SELECT * FROM processos"
-    args = ()
-    if atribuido is not None:
-        sql += " WHERE atribuido_cpf=?"
-        args = (1 if atribuido else 0,)
-    sql += " ORDER BY data_coleta DESC"
-    with conectar() as c:
-        return [dict(r) for r in c.execute(sql, args).fetchall()]
-
-
-def salvar_tramitacao(numero, unidade, data, tipo, concluida=0):
-    with conectar() as c:
-        c.execute(
-            "INSERT INTO tramitacoes (numero_processo, unidade, data, tipo, concluida) VALUES (?,?,?,?,?)",
-            (numero, unidade, data, tipo, concluida),
-        )
-
-
-def listar_tramitacoes(numero):
-    with conectar() as c:
-        return [dict(r) for r in c.execute(
-            "SELECT * FROM tramitacoes WHERE numero_processo=? ORDER BY id", (numero,)
-        ).fetchall()]
-
-
-def salvar_analise(numero, **kw):
-    with conectar() as c:
-        c.execute("""INSERT INTO analises
-            (numero_processo, proximos_passos, erros_encontrados, resolvivel_no_setor,
-             fora_do_setor, minuta_gerada, destino_sugerido, assinatura_necessaria, data_analise)
-            VALUES (?,?,?,?,?,?,?,?,?)""",
-            (numero, kw.get("proximos_passos"), kw.get("erros_encontrados"),
-             kw.get("resolvivel_no_setor"), kw.get("fora_do_setor"),
-             kw.get("minuta_gerada"), kw.get("destino_sugerido"),
-             kw.get("assinatura_necessaria"), agora()))
-
+def salvar_analise(numero, proximos_passos=None, erros_encontrados=None, resolvivel_no_setor=None, fora_do_setor=None, minuta_gerada=None, destino_sugerido=None, assinatura_necessaria=None, resumo=None, modelo_ia="ollama"):
+    conn = _conectar(); cur = conn.cursor()
+    cur.execute("""
+        INSERT INTO analises (numero_processo, resumo, proximos_passos, erros_encontrados, resolvivel_no_setor, fora_do_setor, destino_sugerido, assinatura_necessaria, minuta_gerada, modelo_ia, data_analise)
+        VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+    """, (numero, resumo, proximos_passos, erros_encontrados, resolvivel_no_setor, fora_do_setor, destino_sugerido, assinatura_necessaria, minuta_gerada, modelo_ia, datetime.now().isoformat()))
+    conn.commit(); conn.close()
 
 def ultima_analise(numero):
-    with conectar() as c:
-        r = c.execute(
-            "SELECT * FROM analises WHERE numero_processo=? ORDER BY id DESC LIMIT 1",
-            (numero,),
-        ).fetchone()
-        return dict(r) if r else None
+    conn = _conectar(); cur = conn.cursor()
+    cur.execute("SELECT * FROM analises WHERE numero_processo = ? ORDER BY data_analise DESC LIMIT 1", (numero,))
+    row = cur.fetchone(); conn.close(); return dict(row) if row else None
 
+def salvar_tramitacao(numero, unidade, data=None, tipo="passada", concluida=0):
+    conn = _conectar(); cur = conn.cursor()
+    cur.execute("INSERT INTO tramitacoes (numero_processo, unidade, tipo, data, concluida) VALUES (?, ?, ?, ?, ?)", (numero, unidade, tipo, data or datetime.now().isoformat(), 1 if concluida else 0))
+    conn.commit(); conn.close()
 
-def salvar_modelo(nome, tipo, caminho, conteudo):
-    with conectar() as c:
-        c.execute(
-            "INSERT INTO modelos (nome, tipo, caminho, conteudo, data_importacao) VALUES (?,?,?,?,?)",
-            (nome, tipo, caminho, conteudo, agora()),
-        )
+def listar_tramitacoes(numero):
+    conn = _conectar(); cur = conn.cursor()
+    cur.execute("SELECT * FROM tramitacoes WHERE numero_processo = ? ORDER BY data ASC", (numero,))
+    rows = [dict(r) for r in cur.fetchall()]; conn.close(); return rows
 
+def salvar_modelo(nome, tipo, caminho_arquivo=None, conteudo=None):
+    conn = _conectar(); cur = conn.cursor()
+    cur.execute("""
+        INSERT INTO modelos (nome, tipo, caminho_arquivo, conteudo, data_importacao)
+        VALUES (?, ?, ?, ?, ?) ON CONFLICT(nome) DO UPDATE SET tipo=excluded.tipo, caminho_arquivo=excluded.caminho_arquivo, conteudo=excluded.conteudo, data_importacao=excluded.data_importacao
+    """, (nome, tipo, str(caminho_arquivo) if caminho_arquivo else None, conteudo, datetime.now().isoformat()))
+    conn.commit(); conn.close()
 
 def listar_modelos(tipo=None):
-    sql = "SELECT * FROM modelos"
-    args = ()
-    if tipo:
-        sql += " WHERE tipo=?"
-        args = (tipo,)
-    with conectar() as c:
-        return [dict(r) for r in c.execute(sql, args).fetchall()]
+    conn = _conectar(); cur = conn.cursor()
+    if tipo: cur.execute("SELECT * FROM modelos WHERE tipo = ? ORDER BY data_importacao DESC", (tipo,))
+    else: cur.execute("SELECT * FROM modelos ORDER BY data_importacao DESC")
+    rows = [dict(r) for r in cur.fetchall()]; conn.close(); return rows
+
+def get_config(chave, default=None):
+    conn = _conectar(); cur = conn.cursor()
+    cur.execute("SELECT valor FROM configuracoes WHERE chave = ?", (chave,))
+    row = cur.fetchone(); conn.close(); return row["valor"] if row else default
+
+def set_config(chave, valor):
+    conn = _conectar(); cur = conn.cursor()
+    cur.execute("INSERT OR REPLACE INTO configuracoes (chave, valor) VALUES (?, ?)", (chave, valor))
+    conn.commit(); conn.close()
