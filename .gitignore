@@ -5,14 +5,17 @@ __pycache__/
 *.pyo
 *.pyd
 .pytest_cache/
+*.egg-info/
 
 # Segredos
 .env
 .streamlit/secrets.toml
 
-# Banco e PDFs (dados reais do SEI)
+# Banco e PDFs (dados reais do SEI — LGPD)
 dados/*.db
 dados/*.db-journal
+dados/*.db-wal
+dados/*.db-shm
 pdfs_processos/*.pdf
 pdfs_processos/*.crdownload
 
@@ -20,11 +23,15 @@ pdfs_processos/*.crdownload
 *.log
 *.tmp
 *.bak
+~$*
 
 # Sistema
 .DS_Store
 Thumbs.db
 desktop.ini
+
+# VS Code
+.vscode/
 
 # Mantém os placeholders das pastas
 !pdfs_processos/.gitkeep
