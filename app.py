@@ -4,6 +4,15 @@ import base64
 from pathlib import Path
 import streamlit as st
 
+# Força a instalação do httpx se não existir (workaround para bug do Streamlit Cloud)
+try:
+    import httpx
+except ImportError:
+    import subprocess
+    import sys
+    subprocess.check_call([sys.executable, "-m", "pip", "install", "httpx"])
+    import httpx
+
 # ==================================================================
 # BLOCO DE AUTENTICAÇÃO (MODO SEGURO - À PROVA DE FALHAS)
 # ==================================================================

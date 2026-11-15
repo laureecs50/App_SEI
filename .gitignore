@@ -39,3 +39,6 @@ desktop.ini
 !dados/.gitkeep
 !templates/.gitkeep
 GOOGLE_API_KEY = "AQ.Ab8RN6J8H52ky6oWawlTAzV8Pds12ZjItW4PBg6Hh6hllm4HLQ".streamlit/secrets.toml
+dados/
+.streamlit/secrets.toml
+secrets.toml
