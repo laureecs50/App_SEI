@@ -1,21 +1,14 @@
- # Ambiente Python
+# Ambiente Python
 .venv/
 __pycache__/
 *.pyc
 *.pyo
 *.pyd
 
-# Segredos
+# Segredos (NUNCA envie para o GitHub)
 .env
 .streamlit/secrets.toml
-
-# Banco e PDFs
-dados/*.db
-dados/*.db-journal
-dados/*.db-wal
-dados/*.db-shm
-pdfs_processos/*.pdf
-pdfs_processos/*.crdownload
+secrets.toml
 
 # Temporários
 *.log
@@ -31,14 +24,6 @@ desktop.ini
 # VS Code
 .vscode/
 
-# Lixo (remover depois)
-.gitkeep.txt
-
-# Mantém os placeholders
-!pdfs_processos/.gitkeep
+# Mantém os placeholders (se existirem)
 !dados/.gitkeep
 !templates/.gitkeep
-GOOGLE_API_KEY = "AQ.Ab8RN6J8H52ky6oWawlTAzV8Pds12ZjItW4PBg6Hh6hllm4HLQ".streamlit/secrets.toml
-dados/
-.streamlit/secrets.toml
-secrets.toml
