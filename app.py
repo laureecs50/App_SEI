@@ -1,226 +1,321 @@
-# app.py — Painel COADI-SPI-GAEB (Aberto + Consulta Livre IA)
+# app.py — Painel COADI-SPI-GAEB · Interface Visual em Cards
 import os
-import base64
+import shutil
 from pathlib import Path
 import streamlit as st
 
-# Importações do projeto
+# Importações do seu projeto
 from banco import (
     inicializar, listar_processos, listar_tramitacoes, ultima_analise,
     listar_modelos, salvar_modelo, salvar_processo, get_config, set_config
 )
 from analisador_sei import analisar, reanalisar
 from utils import extrair_numero_processo
-from ia_local import _chamar  # Importando a função de chat livre
 
-BASE_DIR = Path(__file__).resolve().parent
+BASE_DIR = Path(r"C:\App_SEI")
 PASTA_PDF = BASE_DIR / "pdfs_processos"
 PASTA_TEMPLATES = BASE_DIR / "templates"
-PASTA_IMAGENS = BASE_DIR / "imagens"
 
+# Garante que as pastas existam
 PASTA_PDF.mkdir(parents=True, exist_ok=True)
 PASTA_TEMPLATES.mkdir(parents=True, exist_ok=True)
-PASTA_IMAGENS.mkdir(parents=True, exist_ok=True)
 
 st.set_page_config(page_title="COADI-SPI-GAEB · Painel", page_icon="🧭", layout="wide")
 inicializar()
 
-# Função para carregar imagens locais
-def get_base64_image(image_path):
-    try:
-        with open(image_path, "rb") as img_file:
-            return base64.b64encode(img_file.read()).decode()
-    except FileNotFoundError:
-        return ""
-
-img_sei = get_base64_image(PASTA_IMAGENS / "sei.png")
-img_duvidas = get_base64_image(PASTA_IMAGENS / "duvidas.png")
-
-# CSS Customizado
+# ------------------------------------------------------------------
+# CSS CUSTOMIZADO (ESTILO NETFLIX)
+# ------------------------------------------------------------------
 st.markdown("""
 <style>
     .stApp { background-color: #141414; color: #fff; }
     h1, h2, h3 { color: #E50914 !important; }
-    .card { 
-        background-color: #222; border-radius: 10px; padding: 20px; 
-        box-shadow: 0 4px 8px rgba(0,0,0,0.5); transition: transform 0.2s; 
-        text-align: center; height: 200px; display: flex; 
-        flex-direction: column; justify-content: flex-end; 
-        text-shadow: 1px 1px 3px black; background-size: cover; background-position: center;
+    .card {
+        background-color: #222;
+        border-radius: 10px;
+        padding: 20px;
+        box-shadow: 0 4px 8px rgba(0,0,0,0.5);
+        transition: transform 0.2s;
+        cursor: pointer;
+        text-align: center;
     }
     .card:hover { transform: scale(1.05); border: 2px solid #E50914; }
-    .card-title { font-size: 22px; font-weight: bold; margin-bottom: 5px; }
-    .card-desc { font-size: 14px; color: #ddd; }
+    .card-icon { font-size: 50px; margin-bottom: 10px; }
+    .card-title { font-size: 20px; font-weight: bold; margin-bottom: 5px; }
+    .card-desc { font-size: 14px; color: #bbb; }
+    .card-obras { background-image: url('https://images.unsplash.com/photo-1541888946425-d81bb19240f5?q=80&w=400&auto=format&fit=crop'); background-size: cover; background-position: center; }
+    .card-obras .card-content { background-color: rgba(0,0,0,0.7); padding: 10px; border-radius: 8px; }
 </style>
 """, unsafe_allow_html=True)
 
-# Controle de sessão
-if "aba_atual" not in st.session_state: st.session_state["aba_atual"] = "home"
-
-# Barra Lateral
+# ------------------------------------------------------------------
+# NAVEGAÇÃO LATERAL
+# ------------------------------------------------------------------
 st.sidebar.title("COADI-SPI-GAEB")
-st.sidebar.caption(f"📁 `{BASE_DIR.name}`")
-menu = st.sidebar.radio("Menu", ["🏠 Início (Cards)", "⚙️ Configurações", "📚 Modelos Oficiais"])
+st.sidebar.caption(f"📁 `{BASE_DIR}`")
+
+menu = st.sidebar.radio("Menu", [
+    "🏠 Início (Cards)", 
+    "⚙️ Configurações",
+    "📚 Modelos Oficiais"
+])
+
+# Variáveis de estado para navegação
+if "aba_atual" not in st.session_state:
+    st.session_state["aba_atual"] = "home"
 
 # ==================================================================
-# TELA INICIAL (CARDS)
+# TELA INICIAL (CARDS ESTILO NETFLIX)
 # ==================================================================
 if menu == "🏠 Início (Cards)" and st.session_state["aba_atual"] == "home":
     st.title("O que vamos fazer hoje?")
     
-    # Botão que abre o SEI em nova aba (o usuário loga manualmente lá)
-    st.markdown("### 🔐 Acesso ao SEI")
-    st.markdown('[🔗 Abrir o SEI-RN em nova aba](https://sei.rn.gov.br/sei/)', unsafe_allow_html=True)
-    st.write("Abra o site do SEI, faça o login manualmente e, se precisar coletar dados, rode o robô no seu computador.")
+    # Linha 1 de Cards
+    col1, col2, col3 = st.columns(3)
     
-    st.write("---")
-    st.subheader("Painel de Análise")
-    
-    col1, col2 = st.columns(2)
     with col1:
-        bg_sei = f"background-image: url('data:image/png;base64,{img_sei}');" if img_sei else "background-color: #333;"
-        st.markdown(f'<div class="card" style="{bg_sei}"><div class="card-title">Análise de Processos (SEI)</div><div class="card-desc">Visão geral e ações.</div></div>', unsafe_allow_html=True)
-        if st.button("Acessar SEI", key="btn_sei", use_container_width=True): st.session_state["aba_atual"] = "visao"; st.rerun()
+        st.markdown("""
+        <div class="card">
+            <div class="card-icon">📊</div>
+            <div class="card-title">Visão Geral</div>
+            <div class="card-desc">Quantos processos temos? Alertas e urgentes.</div>
+        </div>
+        """, unsafe_allow_html=True)
+        if st.button("Acessar Visão Geral", key="btn_visao", use_container_width=True):
+            st.session_state["aba_atual"] = "visao"
+            st.rerun()
 
     with col2:
-        bg_duvidas = f"background-image: url('data:image/png;base64,{img_duvidas}');" if img_duvidas else "background-color: #333;"
-        st.markdown(f'<div class="card" style="{bg_duvidas}"><div class="card-title">Consulta Livre / Dúvidas IA</div><div class="card-desc">Tire dúvidas, anexe PDFs e imagens.</div></div>', unsafe_allow_html=True)
-        if st.button("Acessar Dúvidas IA", key="btn_duvidas", use_container_width=True): st.session_state["aba_atual"] = "duvidas"; st.rerun()
+        st.markdown("""
+        <div class="card">
+            <div class="card-icon">📤</div>
+            <div class="card-title">Upload de PDFs</div>
+            <div class="card-desc">Análise manual para quando o robô falhar.</div>
+        </div>
+        """, unsafe_allow_html=True)
+        if st.button("Acessar Upload", key="btn_upload", use_container_width=True):
+            st.session_state["aba_atual"] = "upload"
+            st.rerun()
+
+    with col3:
+        st.markdown("""
+        <div class="card">
+            <div class="card-icon">➡️</div>
+            <div class="card-title">Próximos Passos</div>
+            <div class="card-desc">O que fazer, onde enviar, quem assinar.</div>
+        </div>
+        """, unsafe_allow_html=True)
+        if st.button("Acessar Ações", key="btn_acoes", use_container_width=True):
+            st.session_state["aba_atual"] = "acoes"
+            st.rerun()
 
     st.write("---")
-    col3, col4, col5 = st.columns(3)
-    with col3:
-        st.markdown('<div class="card"><div class="card-title">Upload de PDFs</div></div>', unsafe_allow_html=True)
-        if st.button("Acessar Upload", key="btn_upload", use_container_width=True): st.session_state["aba_atual"] = "upload"; st.rerun()
+
+    # Linha 2 de Cards
+    col4, col5 = st.columns(2)
+    
     with col4:
-        st.markdown('<div class="card"><div class="card-title">Obras Públicas</div></div>', unsafe_allow_html=True)
-        if st.button("Acessar Obras", key="btn_obras", use_container_width=True): st.session_state["aba_atual"] = "obras"; st.rerun()
+        st.markdown("""
+        <div class="card card-obras">
+            <div class="card-content">
+                <div class="card-icon">🏗️</div>
+                <div class="card-title">Obras Públicas</div>
+                <div class="card-desc">Análise focada em processos de engenharia e obras.</div>
+            </div>
+        </div>
+        """, unsafe_allow_html=True)
+        if st.button("Acessar Obras", key="btn_obras", use_container_width=True):
+            st.session_state["aba_atual"] = "obras"
+            st.rerun()
+
     with col5:
-        st.markdown('<div class="card"><div class="card-title">Fluxo de Tramitação</div></div>', unsafe_allow_html=True)
-        if st.button("Acessar Fluxo", key="btn_fluxo", use_container_width=True): st.session_state["aba_atual"] = "fluxo"; st.rerun()
+        st.markdown("""
+        <div class="card">
+            <div class="card-icon">🔄</div>
+            <div class="card-title">Fluxo de Tramitação</div>
+            <div class="card-desc">Veja a árvore do processo e o histórico.</div>
+        </div>
+        """, unsafe_allow_html=True)
+        if st.button("Acessar Fluxo", key="btn_fluxo", use_container_width=True):
+            st.session_state["aba_atual"] = "fluxo"
+            st.rerun()
 
 # ==================================================================
-# NOVA TELA: CONSULTA LIVRE / DÚVIDAS IA
-# ==================================================================
-elif st.session_state["aba_atual"] == "duvidas":
-    if st.button("⬅️ Voltar"): st.session_state["aba_atual"] = "home"; st.rerun()
-    st.header("💬 Consulta Livre / Dúvidas IA")
-    st.write("Tire dúvidas sobre licitações (Lei 14.133/21), normas do SEI-RN, ou peça para gerar pareceres, TFDs, TRs e relatórios. Você pode anexar imagens e PDFs.")
-    
-    pergunta = st.text_area("Digite sua dúvida ou comando:", height=150, placeholder="Ex: Analise este anexo e faça um parecer jurídico sobre a dispensa de licitação...")
-    anexos = st.file_uploader("Anexe prints, PDFs ou documentos (opcional)", type=["pdf", "png", "jpg", "jpeg", "txt"], accept_multiple_files=True)
-    
-    if st.button("Enviar para a IA", type="primary"):
-        if not pergunta.strip() and not anexos:
-            st.warning("Por favor, digite uma dúvida ou anexe um arquivo.")
-        else:
-            with st.spinner("Analisando documentos e consultando a base de conhecimento..."):
-                texto_contexto = ""
-                if anexos:
-                    st.write("📎 **Anexos processados:**")
-                    for arq in anexos:
-                        st.write(f"- {arq.name}")
-                        if arq.type == "application/pdf":
-                            from pypdf import PdfReader
-                            leitor = PdfReader(arq)
-                            texto_contexto += "\n".join([pg.extract_text() or "" for pg in leitor.pages]) + "\n"
-                        elif arq.type in ["text/plain"]:
-                            texto_contexto += arq.read().decode("utf-8") + "\n"
-                        else:
-                            st.info(f"A IA não consegue ler o texto de '{arq.name}' (é uma imagem), mas ela pode responder com base na sua dúvida escrita.")
-                
-                prompt_final = f"""
-                Você é um especialista em licitações públicas (Lei 14.133/21), contratos administrativos e no sistema SEI-RN.
-                O usuário da COADI-SPI-GAEB precisa de ajuda com o seguinte:
-                
-                DÚVIDA/COMANDO: {pergunta}
-                
-                CONTEXTO EXTRAÍDO DE ANEXOS (se houver): 
-                {texto_contexto[:20000]}
-                
-                Responda de forma técnica, formal e prática. Se for para gerar um documento (parecer, TFD, TR, relatório de preços), formate-o adequadamente para cópia.
-                """
-                
-                try:
-                    resposta = _chamar(prompt_final, system="Você é um assistente jurídico e administrativo sênior.")
-                    st.markdown("### 📝 Resposta da IA")
-                    st.write(resposta)
-                    
-                    st.download_button(
-                        label="💾 Baixar Resposta em .txt",
-                        data=resposta.encode('utf-8'),
-                        file_name="resposta_ia.txt",
-                        mime="text/plain"
-                    )
-                except Exception as e:
-                    st.error(f"❌ Erro ao consultar a IA: {e}")
-
-# ==================================================================
-# OUTRAS TELAS (MANTIDAS)
+# TELA: VISÃO GERAL
 # ==================================================================
 elif st.session_state["aba_atual"] == "visao":
-    if st.button("⬅️ Voltar"): st.session_state["aba_atual"] = "home"; st.rerun()
-    st.header("📊 Visão Geral")
+    if st.button("⬅️ Voltar para os Cards"):
+        st.session_state["aba_atual"] = "home"
+        st.rerun()
+        
+    st.header("📊 Visão Geral dos Processos")
     procs = listar_processos()
-    if not procs: st.info("Nenhum processo.")
+    
+    if not procs:
+        st.info("Nenhum processo cadastrado. Rode o robô ou faça upload manual.")
     else:
         urgentes = [p for p in procs if (p.get("urgencia") or "").lower() == "alta"]
+        
         c1, c2, c3 = st.columns(3)
-        c1.metric("Total", len(procs)); c2.metric("Urgentes", len(urgentes)); c3.metric("Analisados", sum(1 for p in procs if p.get("analisado")))
-        if urgentes:
-            for p in urgentes: st.warning(f"**{p['numero']}** — {p.get('tema', '—')}")
+        c1.metric("Total de Processos", len(procs))
+        c2.metric("Urgentes (Alta)", len(urgentes), delta_color="inverse")
+        c3.metric("Analisados pela IA", sum(1 for p in procs if p.get("analisado")))
+        
+        st.write("---")
+        st.subheader("⚠️ Processos com Urgência Alta")
+        if not urgentes:
+            st.success("Nenhum processo urgente no momento.")
+        else:
+            for p in urgentes:
+                st.warning(f"**{p['numero']}** — Tema: {p.get('tema', '—')}")
 
+# ==================================================================
+# TELA: UPLOAD MANUAL
+# ==================================================================
 elif st.session_state["aba_atual"] == "upload":
-    if st.button("⬅️ Voltar"): st.session_state["aba_atual"] = "home"; st.rerun()
+    if st.button("⬅️ Voltar para os Cards"):
+        st.session_state["aba_atual"] = "home"
+        st.rerun()
+        
     st.header("📤 Upload Manual de PDF")
-    uploaded_file = st.file_uploader("Escolha um PDF", type="pdf")
-    if uploaded_file and st.button("Analisar PDF"):
-        with st.spinner("Analisando..."):
-            caminho_pdf = PASTA_PDF / uploaded_file.name
-            with open(caminho_pdf, "wb") as f: f.write(uploaded_file.getbuffer())
-            from pypdf import PdfReader
-            try:
-                texto = "\n".join([pg.extract_text() or "" for pg in PdfReader(str(caminho_pdf)).pages])
-                numero = extrair_numero_processo(texto) or uploaded_file.name.replace('.pdf', '')
-                analisar(numero, texto, caminho_pdf)
-                st.success(f"✅ Processo **{numero}** analisado!")
-            except Exception as e: st.error(f"Erro: {e}")
+    st.caption("Use esta opção se o robô não conseguir baixar o PDF do SEI.")
+    
+    uploaded_file = st.file_uploader("Escolha um arquivo PDF", type="pdf")
+    
+    if uploaded_file is not None:
+        if st.button("Processar e Analisar PDF"):
+            with st.spinner("Salvando e analisando..."):
+                # Salva o arquivo na pasta
+                caminho_pdf = PASTA_PDF / uploaded_file.name
+                with open(caminho_pdf, "wb") as f:
+                    f.write(uploaded_file.getbuffer())
+                
+                # Extrai texto
+                from pypdf import PdfReader
+                try:
+                    leitor = PdfReader(str(caminho_pdf))
+                    texto = "\n".join([pg.extract_text() or "" for pg in leitor.pages])
+                    
+                    # Tenta extrair o número do processo
+                    numero = extrair_numero_processo(texto) or uploaded_file.name.replace('.pdf', '')
+                    
+                    # Chama a análise
+                    analisar(numero, texto, caminho_pdf)
+                    st.success(f"✅ Processo **{numero}** analisado com sucesso!")
+                except Exception as e:
+                    st.error(f"Erro ao processar: {e}")
 
+# ==================================================================
+# TELA: PRÓXIMOS PASSOS (AÇÕES)
+# ==================================================================
+elif st.session_state["aba_atual"] == "acoes":
+    if st.button("⬅️ Voltar para os Cards"):
+        st.session_state["aba_atual"] = "home"
+        st.rerun()
+        
+    st.header("➡️ Próximos Passos e Ações")
+    procs = listar_processos()
+    
+    if not procs:
+        st.info("Nenhum processo para analisar.")
+    else:
+        num = st.selectbox("Selecione o Processo", [p["numero"] for p in procs])
+        a = ultima_analise(num)
+        
+        if not a:
+            st.warning("Este processo ainda não foi analisado pela IA. Vá em Upload ou rode o robô.")
+        else:
+            col1, col2 = st.columns(2)
+            col1.info(f"**Destino Sugerido:**\n{a.get('destino_sugerido', '—')}")
+            col2.warning(f"**Assinatura Necessária:**\n{a.get('assinatura_necessaria', '—')}")
+            
+            st.markdown("### 📋 Passo a Passo")
+            st.write(a.get("proximos_passos", "—"))
+            
+            st.markdown("### 📄 Minuta Gerada")
+            st.code(a.get("minuta_gerada", "—"), language="text")
+
+# ==================================================================
+# TELA: OBRAS
+# ==================================================================
 elif st.session_state["aba_atual"] == "obras":
-    if st.button("⬅️ Voltar"): st.session_state["aba_atual"] = "home"; st.rerun()
-    st.header("🏗️ Obras Públicas")
-    procs = [p for p in listar_processos() if "obra" in (p.get("tema") or "").lower()]
-    for p in procs:
-        with st.expander(f"Obra: {p['numero']}"):
-            st.write(f"**Resumo:** {p.get('resumo', '—')}")
-            a = ultima_analise(p["numero"])
-            if a: st.write(f"**Passos:** {a.get('proximos_passos', '—')}")
+    if st.button("⬅️ Voltar para os Cards"):
+        st.session_state["aba_atual"] = "home"
+        st.rerun()
+        
+    st.header("🏗️ Processos de Obras Públicas")
+    procs = listar_processos()
+    obras = [p for p in procs if "obra" in (p.get("tema") or "").lower()]
+    
+    if not obras:
+        st.info("Nenhum processo de obra encontrado.")
+    else:
+        for p in obras:
+            with st.expander(f"Obra: {p['numero']}"):
+                st.write(f"**Resumo:** {p.get('resumo', '—')}")
+                a = ultima_analise(p["numero"])
+                if a:
+                    st.write(f"**Próximos Passos:** {a.get('proximos_passos', '—')}")
 
+# ==================================================================
+# TELA: FLUXO DE TRAMITAÇÃO
+# ==================================================================
 elif st.session_state["aba_atual"] == "fluxo":
-    if st.button("⬅️ Voltar"): st.session_state["aba_atual"] = "home"; st.rerun()
-    st.header("🔄 Fluxo")
+    if st.button("⬅️ Voltar para os Cards"):
+        st.session_state["aba_atual"] = "home"
+        st.rerun()
+        
+    st.header("🔄 Fluxo de Tramitação")
     procs = listar_processos()
     if procs:
-        num = st.selectbox("Processo", [p["numero"] for p in procs])
-        for t in listar_tramitacoes(num):
-            st.markdown(f"{'🟢' if t['concluida'] else '🔴'} **{t['unidade']}** — {t['tipo']} ({t['data'] or 'Pendente'})")
+        num = st.selectbox("Selecione o Processo", [p["numero"] for p in procs])
+        trams = listar_tramitacoes(num)
+        
+        for t in trams:
+            cor = "🟢" if t["concluida"] else "🔴"
+            st.markdown(f"{cor} **{t['unidade']}** — {t['tipo']} ({t['data'] or 'Pendente'})")
 
 # ==================================================================
-# MENUS LATERAIS
+# MENU LATERAL: CONFIGURAÇÕES
 # ==================================================================
 elif menu == "⚙️ Configurações":
-    st.header("⚙️ Configurações")
-    st.subheader("Teste de IA")
-    if st.button("Testar IA (Ollama ou Gemini)"):
-        try: st.success(f"✅ IA respondeu: {_chamar('Diga OK', 'Você é um assistente')}")
-        except Exception as e: st.error(f"❌ Erro: {e}")
+    st.header("⚙️ Configurações do Sistema")
+    
+    st.subheader("🤖 Inteligência Artificial (Ollama)")
+    st.code("Certifique-se de que o Ollama está rodando: `ollama serve`", language="bash")
+    
+    if st.button("Testar Ollama"):
+        import requests
+        try:
+            r = requests.get("http://localhost:11434/api/tags", timeout=5)
+            st.success(f"✅ Ollama conectado. Modelos: {[m['name'] for m in r.json()['models']]}")
+        except Exception as e:
+            st.error(f"❌ Ollama indisponível: {e}")
 
+    st.subheader("🔑 Gemini (Fallback Opcional)")
+    gemini_key = st.text_input("Chave API Gemini", value=get_config("gemini_api_key", ""), type="password")
+    if st.button("Salvar Chave Gemini"):
+        set_config("gemini_api_key", gemini_key)
+        st.success("Chave salva!")
+
+# ==================================================================
+# MENU LATERAL: MODELOS
+# ==================================================================
 elif menu == "📚 Modelos Oficiais":
     st.header("📚 Modelos Oficiais")
+    st.caption("Coloque os arquivos .docx na pasta `templates` e clique em Importar.")
+    
     arquivos = sorted(PASTA_TEMPLATES.glob("*.docx"))
-    for f in arquivos:
-        if st.button(f"Importar {f.name}"):
-            from docx import Document
-            txt = "\n".join(p.text for p in Document(str(f)).paragraphs)
-            salvar_modelo(f.stem, "despacho" if "despacho" in f.name.lower() else "oficio", f, txt)
-            st.success(f"Importado: {f.name}")
+    if not arquivos:
+        st.info("Nenhum arquivo .docx encontrado na pasta.")
+    else:
+        for f in arquivos:
+            if st.button(f"Importar {f.name}"):
+                try:
+                    from docx import Document
+                    txt = "\n".join(p.text for p in Document(str(f)).paragraphs)
+                    tipo = "despacho" if "despacho" in f.name.lower() else "oficio"
+                    salvar_modelo(f.stem, tipo, f, txt)
+                    st.success(f"Modelo {f.name} importado!")
+                except Exception as e:
+                    st.error(f"Erro: {e}")
