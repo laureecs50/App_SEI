@@ -1,29 +1,8 @@
-# app.py — Painel COADI-SPI-GAEB (Portátil + Senha + Consulta Livre IA)
+# app.py — Painel COADI-SPI-GAEB (Aberto + Consulta Livre IA)
 import os
 import base64
 from pathlib import Path
 import streamlit as st
-
-# ==================================================================
-# BLOCO DE AUTENTICAÇÃO (SENHA SIMPLES VIA SECRETS)
-# ==================================================================
-senha_correta = st.secrets.get("SENHA_APP", "coadi2026")
-
-if "autenticado" not in st.session_state:
-    st.session_state.autenticado = False
-
-if not st.session_state.autenticado:
-    st.title("Acesso Restrito")
-    st.write("Por favor, digite a senha para acessar o painel COADI-SPI-GAEB.")
-    senha = st.text_input("Senha:", type="password")
-    if st.button("Entrar"):
-        if senha == senha_correta:
-            st.session_state.autenticado = True
-            st.rerun()
-        else:
-            st.error("Senha incorreta.")
-    st.stop()  # Interrompe o carregamento do app até logar
-# ==================================================================
 
 # Importações do projeto
 from banco import (
@@ -75,22 +54,27 @@ st.markdown("""
 </style>
 """, unsafe_allow_html=True)
 
-# Barra Lateral (Logout Simples)
+# Controle de sessão
+if "aba_atual" not in st.session_state: st.session_state["aba_atual"] = "home"
+
+# Barra Lateral
 st.sidebar.title("COADI-SPI-GAEB")
 st.sidebar.caption(f"📁 `{BASE_DIR.name}`")
-if st.sidebar.button("Sair do Sistema"):
-    st.session_state.autenticado = False
-    st.rerun()
-
 menu = st.sidebar.radio("Menu", ["🏠 Início (Cards)", "⚙️ Configurações", "📚 Modelos Oficiais"])
-
-if "aba_atual" not in st.session_state: st.session_state["aba_atual"] = "home"
 
 # ==================================================================
 # TELA INICIAL (CARDS)
 # ==================================================================
 if menu == "🏠 Início (Cards)" and st.session_state["aba_atual"] == "home":
     st.title("O que vamos fazer hoje?")
+    
+    # Botão que abre o SEI em nova aba (o usuário loga manualmente lá)
+    st.markdown("### 🔐 Acesso ao SEI")
+    st.markdown('[🔗 Abrir o SEI-RN em nova aba](https://sei.rn.gov.br/sei/)', unsafe_allow_html=True)
+    st.write("Abra o site do SEI, faça o login manualmente e, se precisar coletar dados, rode o robô no seu computador.")
+    
+    st.write("---")
+    st.subheader("Painel de Análise")
     
     col1, col2 = st.columns(2)
     with col1:
