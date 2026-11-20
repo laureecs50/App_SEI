@@ -1,9 +1,7 @@
-# robo_sei.py — Robô Selenium SEI-RN
-# Login manual + navegação + download PDF (URL direta ou botão) + análise IA local.
-# Local: C:\App_SEI
-
+# robo_sei.py — Robô Selenium SEI-RN (corrigido e integrado ao app)
 import re
 import time
+import subprocess
 from pathlib import Path
 
 from selenium import webdriver
@@ -24,17 +22,15 @@ from analisador_sei import analisar
 from utils import extrair_numero_processo
 
 # ------------------------------------------------------------------
-# CAMINHOS
+# CONFIGURAÇÕES
 # ------------------------------------------------------------------
-BASE_DIR = Path(r"C:\App_SEI")
+BASE_DIR = Path(__file__).resolve().parent
 PASTA_PDF = BASE_DIR / "pdfs_processos"
-
-if PASTA_PDF.exists() and not PASTA_PDF.is_dir():
-    PASTA_PDF.unlink()
 PASTA_PDF.mkdir(parents=True, exist_ok=True)
 
 URL_SEI = "https://sei.rn.gov.br/sei/"
-CPF_SERVIDOR = "01235778452"
+MODO_INTERATIVO = False   # True = usa input() para pausar (debug)
+ENVIAR_GITHUB = False     # True = commit/push dos PDFs ao final
 
 PADROES_PROCESSO = [
     "acao=procedimento_trabalhar",
@@ -42,8 +38,9 @@ PADROES_PROCESSO = [
     "id_procedimento",
 ]
 
+
 # ------------------------------------------------------------------
-# HELPERS
+# AUXILIARES
 # ------------------------------------------------------------------
 def _sair_iframes(driver):
     try:
@@ -53,54 +50,39 @@ def _sair_iframes(driver):
 
 
 def _fechar_overlays(driver):
-    """Fecha overlays/modais do SEI-RN (sparkling-modal-overlay)."""
     try:
         botoes = driver.find_elements(
             By.XPATH,
-            "//div[contains(@class,'sparkling-modal')]//button"
-            " | //div[contains(@class,'sparkling-modal')]//a[contains(.,'Fechar')]"
-            " | //div[contains(@class,'sparkling-modal')]//a[contains(.,'OK')]"
-            " | //div[contains(@class,'sparkling-modal')]//a[contains(.,'Ciente')]"
-            " | //div[contains(@class,'sparkling-modal')]//span[contains(.,'×')]"
-            " | //div[contains(@class,'sparkling-modal')]//span[contains(.,'X')]"
+            "//button[contains(@class,'close')] | //a[contains(.,'Fechar')] | "
+            "//a[contains(.,'OK')] | //a[contains(.,'Ciente')] | //span[contains(.,'×')]",
         )
         for b in botoes:
-            try:
-                if b.is_displayed():
-                    driver.execute_script("arguments[0].click();", b)
-                    time.sleep(0.5)
-                    return True
-            except Exception:
-                continue
-
-        removido = driver.execute_script("""
-            var overlays = document.querySelectorAll(
+            if b.is_displayed():
+                driver.execute_script("arguments[0].click();", b)
+                time.sleep(0.3)
+                return True
+    except Exception:
+        pass
+    try:
+        driver.execute_script("""
+            document.querySelectorAll(
                 '.sparkling-modal-overlay, [id^="divInfraSparklingModalOverlay"]'
-            );
-            var n = 0;
-            overlays.forEach(function(o){ o.remove(); n++; });
-            return n;
+            ).forEach(function(o){ o.remove(); });
         """)
-        if removido and removido > 0:
-            print(f"   🧹 Overlay removido via JS ({removido} elemento(s)).")
-            return True
-    except Exception as e:
-        print(f"   ⚠️ Não foi possível fechar overlay: {e}")
-    return False
+    except Exception:
+        pass
 
 
-def _clicar_seguro(driver, elemento, descricao: str = ""):
-    """Clica no elemento; se interceptado, usa JS."""
+def _clicar_seguro(driver, elemento, descricao=""):
     try:
         elemento.click()
         return True
-    except Exception as e:
-        print(f"   ⚠️ Clique interceptado em '{descricao}': {type(e).__name__}. Tentando via JS...")
+    except Exception:
         try:
             driver.execute_script("arguments[0].click();", elemento)
             return True
-        except Exception as e2:
-            print(f"   ❌ Falha no clique via JS em '{descricao}': {e2}")
+        except Exception as e:
+            print(f"   ❌ Falha ao clicar em '{descricao}': {e}")
             return False
 
 
@@ -127,17 +109,17 @@ def _esperar_download(antes: set, timeout: int = 120) -> Path | None:
             if not f.name.endswith(".crdownload")
         ]
         if novos:
-            tam = -1
+            novo = novos[0]
+            tam_anterior = -1
             while True:
                 try:
-                    atual = novos[0].stat().st_size
+                    tam_atual = novo.stat().st_size
                 except FileNotFoundError:
                     break
-                if atual == tam:
-                    break
-                tam = atual
+                if tam_atual == tam_anterior:
+                    return novo
+                tam_anterior = tam_atual
                 time.sleep(1)
-            return novos[0]
     return None
 
 
@@ -156,11 +138,9 @@ def _coletar_links(driver) -> list[str]:
 
 
 def _extrair_id_procedimento(driver, url: str) -> str | None:
-    """Extrai id_procedimento da URL ou do HTML da página/iframes."""
     m = re.search(r"id_procedimento=(\d+)", url or "")
     if m:
         return m.group(1)
-
     try:
         el = driver.find_element(By.XPATH, "//input[@name='id_procedimento']")
         v = el.get_attribute("value")
@@ -168,46 +148,11 @@ def _extrair_id_procedimento(driver, url: str) -> str | None:
             return v
     except WebDriverException:
         pass
-
-    try:
-        for inp in driver.find_elements(By.TAG_NAME, "input"):
-            name = (inp.get_attribute("name") or "").lower()
-            if "id_procedimento" in name:
-                v = inp.get_attribute("value") or ""
-                if v.isdigit():
-                    return v
-    except WebDriverException:
-        pass
-
-    try:
-        iframes = driver.find_elements(By.TAG_NAME, "iframe")
-        for i in range(len(iframes)):
-            try:
-                driver.switch_to.frame(i)
-                for inp in driver.find_elements(By.TAG_NAME, "input"):
-                    name = (inp.get_attribute("name") or "").lower()
-                    if "id_procedimento" in name:
-                        v = inp.get_attribute("value") or ""
-                        if v.isdigit():
-                            _sair_iframes(driver)
-                            return v
-                _sair_iframes(driver)
-            except WebDriverException:
-                _sair_iframes(driver)
-                continue
-    except WebDriverException:
-        _sair_iframes(driver)
-
     return None
 
 
-def _extrair_numero(driver) -> tuple[str | None, str | None]:
-    """
-    Retorna (numero, frame_id_onde_achou).
-    Prioriza iframes do SEI; faz DEBUG mostrando o começo do body de cada frame.
-    """
-
-    def _tentar_no_frame_atual() -> str | None:
+def _extrair_numero(driver):
+    def _tentar_no_frame_atual():
         try:
             v = driver.find_element(By.ID, "txtProtocolo").get_attribute("value")
             num = extrair_numero_processo(v)
@@ -215,40 +160,23 @@ def _extrair_numero(driver) -> tuple[str | None, str | None]:
                 return num
         except WebDriverException:
             pass
-
         try:
             for inp in driver.find_elements(By.TAG_NAME, "input"):
-                val = inp.get_attribute("value") or ""
-                num = extrair_numero_processo(val)
+                num = extrair_numero_processo(inp.get_attribute("value") or "")
                 if num:
                     return num
         except WebDriverException:
             pass
-
         try:
-            for el in driver.find_elements(
-                By.XPATH,
-                "//*[contains(translate(text(),'PROCESSO','processo'),'processo')]"
-            ):
-                num = extrair_numero_processo(el.text or "")
-                if num:
-                    return num
-        except WebDriverException:
-            pass
-
-        try:
-            num = extrair_numero_processo(
-                driver.find_element(By.TAG_NAME, "body").text
-            )
+            num = extrair_numero_processo(driver.find_element(By.TAG_NAME, "body").text)
             if num:
                 return num
         except WebDriverException:
             pass
-
         return None
 
     try:
-        WebDriverWait(driver, 10).until(
+        WebDriverWait(driver, 15).until(
             lambda d: len(d.find_element(By.TAG_NAME, "body").text) > 100
         )
     except TimeoutException:
@@ -260,94 +188,26 @@ def _extrair_numero(driver) -> tuple[str | None, str | None]:
         return num, "(frame principal)"
 
     try:
-        iframes = driver.find_elements(By.TAG_NAME, "iframe")
-        print(f"      🔍 {len(iframes)} iframe(s) encontrado(s). Testando cada um...")
-        for i, frame in enumerate(iframes):
+        for i, frame in enumerate(driver.find_elements(By.TAG_NAME, "iframe")):
             try:
-                fid = (
-                    frame.get_attribute("id")
-                    or frame.get_attribute("name")
-                    or f"iframe[{i}]"
-                )
                 driver.switch_to.frame(frame)
-                try:
-                    WebDriverWait(driver, 8).until(
-                        lambda d: len(d.find_element(By.TAG_NAME, "body").text) > 20
-                    )
-                except TimeoutException:
-                    pass
-                corpo = driver.find_element(By.TAG_NAME, "body").text[:200]
-                print(f"      [frame {i} id={fid!r}] {corpo!r}")
                 num = _tentar_no_frame_atual()
                 _sair_iframes(driver)
                 if num:
-                    print(f"      ✅ Número encontrado no frame {i} (id={fid!r})")
-                    return num, fid
-            except WebDriverException as e:
-                print(f"      [frame {i}] erro: {e}")
+                    return num, f"iframe[{i}]"
+            except WebDriverException:
                 _sair_iframes(driver)
     except WebDriverException:
         _sair_iframes(driver)
-
     return None, None
 
 
-def _baixar_pdf_processo(driver, id_procedimento: str | None, url_original: str) -> Path | None:
-    """
-    Estratégia 1: navega para a URL de geração de PDF (acao=procedimento_gerar_pdf).
-    Estratégia 2 (fallback): procura o botão de PDF em todos os frames.
-    """
+def _baixar_pdf_processo(driver, id_procedimento, url_original):
     _sair_iframes(driver)
     antes = set(PASTA_PDF.glob("*.pdf"))
 
-    # --- Estratégia 1: URL direta de geração de PDF ---
-    try:
-        m_sis = re.search(r"infra_sistema=([^&]+)", url_original)
-        m_uni = re.search(r"infra_unidade_atual=([^&]+)", url_original)
-        m_hash = re.search(r"infra_hash=([^&]+)", url_original)
-
-        if id_procedimento and m_sis and m_uni and m_hash:
-            url_pdf = (
-                f"{URL_SEI}controlador.php?acao=procedimento_gerar_pdf"
-                f"&id_procedimento={id_procedimento}"
-                f"&infra_sistema={m_sis.group(1)}"
-                f"&infra_unidade_atual={m_uni.group(1)}"
-                f"&infra_hash={m_hash.group(1)}"
-            )
-            print(f"      🌐 Tentando URL direta de PDF: {url_pdf[:120]}...")
-            driver.get(url_pdf)
-            time.sleep(3)
-            _sair_iframes(driver)
-            _fechar_overlays(driver)
-
-            try:
-                btn = WebDriverWait(driver, 10).until(
-                    EC.element_to_be_clickable((
-                        By.XPATH,
-                        "//button[contains(.,'Gerar')] "
-                        "| //input[@type='submit' and contains(@value,'Gerar')] "
-                        "| //a[contains(.,'Gerar')]"
-                    ))
-                )
-                if _clicar_seguro(driver, btn, "Gerar (URL direta)"):
-                    pdf = _esperar_download(antes, timeout=120)
-                    if pdf:
-                        print("      ✅ PDF baixado via URL direta!")
-                        return pdf
-            except TimeoutException:
-                pdf = _esperar_download(antes, timeout=15)
-                if pdf:
-                    print("      ✅ PDF baixado direto via URL!")
-                    return pdf
-                print("      ⚠️ URL de geração não mostrou botão 'Gerar' nem baixou PDF.")
-    except Exception as e:
-        print(f"      ⚠️ Erro na URL direta: {e}")
-
-    # --- Estratégia 2: procurar botão de PDF em todos os frames ---
-    _sair_iframes(driver)
     seletores_pdf = [
         "//img[contains(@title,'Gerar Arquivo PDF') or contains(@alt,'Gerar Arquivo PDF')]",
-        "//img[contains(translate(@title,'PDF','pdf'),'pdf')]",
         "//img[contains(translate(@src,'PDF','pdf'),'pdf')]",
         "//a[contains(@title,'PDF') or contains(@title,'pdf')]",
         "//button[contains(@title,'PDF') or contains(@title,'pdf')]",
@@ -359,37 +219,32 @@ def _baixar_pdf_processo(driver, id_procedimento: str | None, url_original: str)
         "//a[contains(.,'Gerar')]",
     ]
 
-    def _tentar_no_frame_atual() -> Path | None:
+    def _tentar_no_frame_atual():
         for sel in seletores_pdf:
             try:
                 for el in driver.find_elements(By.XPATH, sel):
                     if el.is_displayed():
-                        print(f"      🎯 Botão PDF encontrado: {sel}")
+                        print("      🎯 Botão PDF encontrado.")
                         if _clicar_seguro(driver, el, "PDF"):
-                            time.sleep(2)
+                            time.sleep(1.5)
                             for sg in seletores_gerar:
-                                try:
-                                    for b in driver.find_elements(By.XPATH, sg):
-                                        if b.is_displayed() and _clicar_seguro(driver, b, "Gerar"):
-                                            return _esperar_download(antes)
-                                except WebDriverException:
-                                    continue
+                                for b in driver.find_elements(By.XPATH, sg):
+                                    if b.is_displayed() and _clicar_seguro(driver, b, "Gerar"):
+                                        return _esperar_download(antes)
             except WebDriverException:
                 continue
         return None
 
-    print("      🖱️ Fallback: procurando botão de PDF nos frames...")
     pdf = _tentar_no_frame_atual()
     if pdf:
         return pdf
     _sair_iframes(driver)
 
-    for fid in ["ifrConteudoVisualizacao", "ifrVisualizacao", "ifrConteudo", "ifrArvore",
-                "ifrFormulario", "ifrMain", "ifrNavegacao"]:
+    for fid in ["ifrConteudoVisualizacao", "ifrVisualizacao", "ifrConteudo",
+                "ifrArvore", "ifrFormulario", "ifrMain"]:
         try:
             frame = driver.find_element(By.ID, fid)
             driver.switch_to.frame(frame)
-            print(f"      🖱️ Tentando no frame '{fid}'...")
             pdf = _tentar_no_frame_atual()
             _sair_iframes(driver)
             if pdf:
@@ -397,9 +252,48 @@ def _baixar_pdf_processo(driver, id_procedimento: str | None, url_original: str)
         except WebDriverException:
             _sair_iframes(driver)
             continue
-
-    print("      ⚠️ Botão de PDF não encontrado em nenhum lugar.")
     return None
+
+
+# ------------------------------------------------------------------
+# GITHUB (opcional)
+# ------------------------------------------------------------------
+def subir_pdfs_para_github():
+    if not ENVIAR_GITHUB:
+        print("ℹ️ Envio para o GitHub desativado (ENVIAR_GITHUB=False).")
+        return
+    print("\n📤 Enviando PDFs e banco para o GitHub...")
+    try:
+        subprocess.run(["git", "add", "pdfs_processos/"], check=True)
+        subprocess.run(["git", "add", "dados/"], check=True)
+        subprocess.run(["git", "commit", "-m", "🤖 Robô: PDFs e banco atualizados"], check=True)
+        subprocess.run(["git", "push", "origin", "main"], check=True)
+        print("✅ Enviado.")
+    except Exception as e:
+        print(f"⚠️ Erro ao enviar: {e}")
+
+
+# ------------------------------------------------------------------
+# LOGIN
+# ------------------------------------------------------------------
+def _esperar_login(driver, timeout=300):
+    print("\n" + "=" * 55)
+    print("👉 FAÇA O LOGIN NO SEI-RN NA JANELA DO CHROME")
+    print("=" * 55)
+    if MODO_INTERATIVO:
+        input("Pressione ENTER quando estiver na tela inicial do SEI...")
+        return
+    try:
+        WebDriverWait(driver, timeout).until(
+            EC.presence_of_element_located(
+                (By.XPATH,
+                 "//a[contains(@title,'Controle de Processos') "
+                 "or contains(.,'Controle de Processos')]")
+            )
+        )
+        print("✅ Login detectado.")
+    except TimeoutException:
+        print("⚠️ Timeout aguardando login. Continuando mesmo assim...")
 
 
 # ------------------------------------------------------------------
@@ -410,12 +304,16 @@ def iniciar_varredura_sei():
 
     opts = webdriver.ChromeOptions()
     opts.add_argument("--start-maximized")
-    opts.add_experimental_option("excludeSwitches", ["enable-automation"])
-    opts.add_experimental_option("prefs", {
+    opts.add_argument("--disable-blink-features=AutomationControlled")
+    prefs = {
+        "credentials_enable_service": False,
+        "profile.password_manager_enabled": False,
         "download.default_directory": str(PASTA_PDF.absolute()),
         "download.prompt_for_download": False,
         "plugins.always_open_pdf_externally": True,
-    })
+    }
+    opts.add_experimental_option("prefs", prefs)
+    opts.add_experimental_option("excludeSwitches", ["enable-automation"])
 
     driver = webdriver.Chrome(
         service=Service(ChromeDriverManager().install()),
@@ -425,91 +323,69 @@ def iniciar_varredura_sei():
     try:
         print("=" * 60)
         print("🚀 [ROBÔ SEI-RN] Iniciado")
-        print(f"👤 CPF: {CPF_SERVIDOR}")
-        print(f"📁 Projeto: {BASE_DIR}")
-        print(f"📁 PDFs:    {PASTA_PDF.absolute()}")
+        print(f"📁 PDFs em: {PASTA_PDF.absolute()}")
         print("=" * 60)
 
         driver.get(URL_SEI)
-        input("👉 Faça o LOGIN no SEI-RN e pressione ENTER aqui para continuar...")
-
-        print("\n🧹 Verificando overlays pós-login...")
-        if _fechar_overlays(driver):
-            print("   ✅ Overlay tratado.")
-        else:
-            print("   ℹ️ Nenhum overlay encontrado.")
-
-        # --- Controle de Processos ---
-        print("\n🔄 Navegando para 'Controle de Processos'...")
+        _esperar_login(driver)
+        time.sleep(2)
         _fechar_overlays(driver)
+
+        print("\n🔄 Navegando para 'Controle de Processos'...")
         try:
             link = WebDriverWait(driver, 15).until(
-                EC.element_to_be_clickable((
-                    By.XPATH,
-                    "//a[contains(@title,'Controle de Processos') "
-                    "or contains(.,'Controle de Processos') "
-                    "or contains(@href,'controle_processo')]"
-                ))
+                EC.element_to_be_clickable(
+                    (By.XPATH,
+                     "//a[contains(@title,'Controle de Processos') "
+                     "or contains(.,'Controle de Processos')]")
+                )
             )
-            if not _clicar_seguro(driver, link, "Controle de Processos"):
-                raise RuntimeError("clique falhou")
+            _clicar_seguro(driver, link, "Controle de Processos")
             time.sleep(2)
-            print("   ✅ Aberto.")
         except Exception:
-            input("   👉 Abra 'Controle de Processos' manualmente e pressione ENTER...")
+            print("   ⚠️ Não achou 'Controle de Processos'. Abra manualmente se necessário.")
 
-        # --- Filtro 'atribuídos a mim' ---
         print("\n🎯 Filtrando 'atribuídos a mim'...")
         _fechar_overlays(driver)
         try:
             link = WebDriverWait(driver, 15).until(
-                EC.element_to_be_clickable((
-                    By.XPATH,
-                    "//a[contains(.,'atribuídos a mim') "
-                    "or contains(.,'Atribuídos a mim') "
-                    "or contains(.,'atribuidos a mim')]"
-                ))
+                EC.element_to_be_clickable(
+                    (By.XPATH,
+                     "//a[contains(.,'atribuídos a mim') "
+                     "or contains(.,'Atribuídos a mim')]")
+                )
             )
-            if not _clicar_seguro(driver, link, "atribuídos a mim"):
-                raise RuntimeError("clique falhou")
+            _clicar_seguro(driver, link, "atribuídos a mim")
             time.sleep(2)
-            print("   ✅ Filtro aplicado.")
         except Exception:
-            input("   👉 Garanta a lista 'atribuídos a mim' visível e pressione ENTER...")
+            print("   ⚠️ Não achou filtro 'atribuídos a mim'.")
 
         links = _coletar_links(driver)
         if not links:
             print("\n⚠️ Nenhum processo encontrado.")
             return
 
-        print(f"\n🎯 {len(links)} processo(s) na tela.")
-
+        print(f"\n🎯 {len(links)} processo(s) encontrado(s).")
         novos = pulados = erros = 0
-        nao_extraidos = []
 
         for idx, url in enumerate(links, 1):
             print(f"\n📂 [{idx}/{len(links)}] Processando...")
             try:
                 driver.get(url)
-                time.sleep(8.0)
+                try:
+                    WebDriverWait(driver, 20).until(
+                        lambda d: len(d.find_element(By.TAG_NAME, "body").text) > 100
+                    )
+                except TimeoutException:
+                    pass
                 _sair_iframes(driver)
                 _fechar_overlays(driver)
 
                 id_proc = _extrair_id_procedimento(driver, url)
-                if id_proc:
-                    print(f"   🆔 id_procedimento: {id_proc}")
-                else:
-                    print("   ⚠️ id_procedimento não identificado")
-
                 num, frame_id = _extrair_numero(driver)
 
                 if not num:
-                    try:
-                        corpo = driver.find_element(By.TAG_NAME, "body").text[:400]
-                    except WebDriverException:
-                        corpo = "(body inacessível)"
-                    print(f"   ⚠️ Número não extraído. Início do body: {corpo!r}")
-                    nao_extraidos.append((url, id_proc, corpo))
+                    print("   ⚠️ Número não extraído. Pulando.")
                     erros += 1
                     continue
                 print(f"   📋 Número: {num}  (frame: {frame_id})")
@@ -519,7 +395,6 @@ def iniciar_varredura_sei():
                     pulados += 1
                     continue
 
-                # Baixa PDF (URL direta -> fallback botão)
                 pdf = _baixar_pdf_processo(driver, id_proc, url)
                 if not pdf:
                     print("   ⚠️ PDF não baixado. Pulando.")
@@ -541,13 +416,13 @@ def iniciar_varredura_sei():
                     erros += 1
                     continue
 
-                print("   🤖 Analisando com IA local...")
+                print("   🤖 Analisando com IA...")
                 analisar(num, texto, pdf)
-                print(f"   ✅ {num} analisado e salvo.")
+                print(f"   ✅ {num} analisado e salvo no banco.")
                 novos += 1
 
             except WebDriverException as e:
-                print(f"   ❌ Erro no processo: {e}")
+                print(f"   ❌ Erro de navegação: {e}")
                 erros += 1
 
         print("\n" + "=" * 60)
@@ -557,22 +432,14 @@ def iniciar_varredura_sei():
         print(f"   ❌ Com erro:         {erros}")
         print("=" * 60)
 
-        if nao_extraidos:
-            print("\n🔎 DEBUG — processos com número não extraído:")
-            for url, id_proc, corpo in nao_extraidos[:3]:
-                print(f"\n   URL: {url}")
-                print(f"   id_procedimento: {id_proc}")
-                print(f"   Body: {corpo!r}")
-            if len(nao_extraidos) > 3:
-                print(f"   ... (+{len(nao_extraidos) - 3} outros)")
-
-        print("\n👉 Agora rode: python -m streamlit run app.py")
+        subir_pdfs_para_github()
+        print("\n👉 Agora rode: streamlit run app.py para ver os resultados.")
 
     except KeyboardInterrupt:
         print("\n⚠️ Interrompido pelo usuário.")
     finally:
         driver.quit()
-        print("Chrome fechado.")
+        print("Navegador fechado.")
 
 
 if __name__ == "__main__":

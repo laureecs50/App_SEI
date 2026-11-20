@@ -2,27 +2,18 @@
 import re
 from datetime import datetime
 
-# Aceita os dois formatos de processo:
-#   12345.678901/2024-01      (5 dígitos, processo federal)
+# Formatos aceitos:
+#   12345.678901/2024-01      (5 dígitos, federal)
 #   00610027.002850/2026-12   (8 dígitos, SEI-RN)
-#   e também sem máscara (só dígitos)
-REGEX_PROCESSO = re.compile(
-    r"\b\d{5,8}\.?\d{6}/?\d{4}-?\d{2}\b"
-)
+REGEX_PROCESSO = re.compile(r"\b\d{5,8}\.?\d{6}/?\d{4}-?\d{2}\b")
 REGEX_ID_DOC = re.compile(r"id_documento[=:](\d+)", re.IGNORECASE)
 REGEX_CNPJ = re.compile(r"\b\d{2}\.?\d{3}\.?\d{3}/?\d{4}-?\d{2}\b")
 REGEX_VALOR = re.compile(r"R\$\s?[\d\.]+,\d{2}")
 
 
 def _normalizar_processo(txt: str) -> str:
-    """
-    Normaliza o número do processo.
-    Formatos aceitos:
-      - 5 + 6 + 4 + 2  (federal)      -> NNNNN.NNNNNN/AAAA-DD
-      - 8 + 6 + 4 + 2  (SEI-RN)       -> NNNNNNNN.NNNNNN/AAAA-DD
-    """
     so = re.sub(r"\D", "", txt)
-    if len(so) == 17:  # 5+6+4+2
+    if len(so) == 17:  # 5+6+4+2 (federal)
         return f"{so[:5]}.{so[5:11]}/{so[11:15]}-{so[15:]}"
     if len(so) == 20:  # 8+6+4+2 (SEI-RN)
         return f"{so[:8]}.{so[8:14]}/{so[14:18]}-{so[18:]}"

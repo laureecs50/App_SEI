@@ -24,6 +24,6 @@ desktop.ini
 # VS Code
 .vscode/
 
-# Mantém os placeholders (se existirem)
+# Mantém os placeholders
 !dados/.gitkeep
 !templates/.gitkeep

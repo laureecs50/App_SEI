@@ -16,6 +16,7 @@ from banco import (
 from utils import agora
 
 # Fluxo padrão de referência COADI-SPI-GAEB
+# Ordem real: GAEB (nós) → SPI → COADI → SCS → Jurídico → SAS
 FLUXO_PADRAO_COADI = [
     ("GAEB",     "Análise técnica / especificação"),
     ("SPI",      "Validação da subcoordenadoria"),
@@ -35,7 +36,7 @@ def _unidades_no_texto(texto: str) -> list[str]:
     """Detecta siglas de unidades já mencionadas no texto do PDF."""
     achadas = []
     for u in UNIDADES_CONHECIDAS:
-        if re.search(rf"\b{re.escape(u)}\b", texto, re.IGNORECASE):
+        if re.search(rf"\b{re.escape(u)}\b", texto or "", re.IGNORECASE):
             achadas.append(u)
     return achadas
 
@@ -47,25 +48,20 @@ def _tramitacoes_existentes(numero: str) -> set[str]:
 
 def analisar(numero: str, texto: str, caminho_pdf: Path) -> dict:
     """
-    Fluxo completo de análise de um processo:
+    Fluxo completo:
       1) IA resume e classifica
       2) Persiste processo
       3) Registra tramitações passadas (detectadas no texto)
       4) Registra tramitações previstas (fluxo padrão)
       5) IA sugere destino / assinatura / bloco
-      6) Gera minuta de despacho com base no modelo oficial importado
+      6) Gera minuta de despacho com base no modelo oficial
       7) Salva análise completa
       8) Marca o processo como 'analisado'
     """
-
-    # ------------------------------------------------------------------
-    # 1) IA: resumo + classificação
-    # ------------------------------------------------------------------
+    # 1) IA
     r = resumir_processo(texto)
 
-    # ------------------------------------------------------------------
-    # 2) Persistir processo
-    # ------------------------------------------------------------------
+    # 2) Persistir
     hash_pdf = hashlib.md5((texto or "").encode("utf-8")).hexdigest()
     salvar_processo(
         numero=numero,
@@ -78,30 +74,25 @@ def analisar(numero: str, texto: str, caminho_pdf: Path) -> dict:
         atribuido=True,
     )
 
-    # ------------------------------------------------------------------
-    # 3) Tramitações passadas (detectadas no texto do PDF)
-    # ------------------------------------------------------------------
+    # 3) Tramitações passadas
     existentes = _tramitacoes_existentes(numero)
     for u in _unidades_no_texto(texto):
         if u not in existentes:
             salvar_tramitacao(numero, u, agora(), tipo="passada", concluida=1)
             existentes.add(u)
 
-    # ------------------------------------------------------------------
-    # 4) Tramitações previstas (fluxo padrão, se ainda não registradas)
-    # ------------------------------------------------------------------
+    # 4) Tramitações previstas
     for unidade, _desc in FLUXO_PADRAO_COADI:
         if unidade not in existentes:
             salvar_tramitacao(numero, unidade, "", tipo="prevista", concluida=0)
 
-    # ------------------------------------------------------------------
-    # 5) IA: destino / assinatura / bloco
-    # ------------------------------------------------------------------
-    destino = sugerir_destino(texto, listar_tramitacoes(numero))
+    # 5) Destino / assinatura
+    try:
+        destino = sugerir_destino(texto, listar_tramitacoes(numero))
+    except Exception:
+        destino = {"proxima_unidade": "?", "precisa_bloco": False, "assinatura_necessaria": "?"}
 
-    # ------------------------------------------------------------------
-    # 6) Minuta de despacho (usa o primeiro modelo 'despacho' importado)
-    # ------------------------------------------------------------------
+    # 6) Minuta de despacho
     modelo_despacho = ""
     for m in listar_modelos("despacho"):
         if m.get("conteudo"):
@@ -126,9 +117,7 @@ def analisar(numero: str, texto: str, caminho_pdf: Path) -> dict:
         modelo_base=modelo_despacho,
     )
 
-    # ------------------------------------------------------------------
-    # 7) Salvar análise final
-    # ------------------------------------------------------------------
+    # 7) Salvar análise
     salvar_analise(
         numero=numero,
         proximos_passos=r.get("proximos_passos", ""),
@@ -138,23 +127,14 @@ def analisar(numero: str, texto: str, caminho_pdf: Path) -> dict:
         minuta_gerada=minuta,
         destino_sugerido=destino.get("proxima_unidade", ""),
         assinatura_necessaria=destino.get("assinatura_necessaria", ""),
+        resumo=r.get("resumo", ""),
     )
 
-    # ------------------------------------------------------------------
-    # 8) Marcar como analisado (para o robô pular nas próximas execuções)
-    # ------------------------------------------------------------------
+    # 8) Marcar
     marcar_analisado(numero)
-
     return r
 
 
-# ------------------------------------------------------------------
-# Re-análise sob demanda (usado pelo app, se você adicionar botão)
-# ------------------------------------------------------------------
 def reanalisar(numero: str, texto: str, caminho_pdf: Path) -> dict:
-    """
-    Força nova análise de um processo já analisado.
-    Basta reexecutar — o banco vai atualizar o processo e inserir
-    uma nova linha em `analises` (histórico).
-    """
+    """Força nova análise de um processo já analisado."""
     return analisar(numero, texto, caminho_pdf)
