@@ -1,140 +1,213 @@
-# analisador_sei.py — orquestra IA + regras de fluxo + geração de minuta
-import hashlib
-import re
-from pathlib import Path
+# analisador_sei.py
+# Orquestrador central: recebe texto + PDF de um processo
+# e roda TODAS as análises + IA, salvando no banco.
+# COADI / SPI / GAEB
 
-from ia_local import resumir_processo, gerar_minuta, sugerir_destino
+from pathlib import Path
+from typing import Optional
+
 from banco import (
     salvar_processo,
     salvar_analise,
     salvar_tramitacao,
-    listar_tramitacoes,
-    listar_modelos,
-    ja_analisado,
     marcar_analisado,
+    obter_processo,
+    ultima_analise,
 )
-from utils import agora
-
-# Fluxo padrão de referência COADI-SPI-GAEB
-# Ordem real: GAEB (nós) → SPI → COADI → SCS → Jurídico → SAS
-FLUXO_PADRAO_COADI = [
-    ("GAEB",     "Análise técnica / especificação"),
-    ("SPI",      "Validação da subcoordenadoria"),
-    ("COADI",    "Autorização da coordenadoria"),
-    ("SCS",      "Instrução contratual"),
-    ("Jurídico", "Parecer jurídico"),
-    ("SAS",      "Aquisição / empenho"),
-]
-
-UNIDADES_CONHECIDAS = [
-    "GAEB", "SPI", "COADI", "SCS", "SAS", "CPL",
-    "Jurídico", "GAB", "SESAP", "SEAD", "SEPLAN",
-]
+from utils import (
+    extrair_numero_processo,
+    extrair_empenhos,
+    extrair_notas_fiscais,
+    extrair_valores,
+    extrair_datas,
+    extrair_cnpjs,
+    extrair_emails,
+    extrair_telefones,
+    identificar_tipo_processo,
+    gerar_checklist,
+    agora,
+)
+from ia_local import resumir_processo, sugerir_destino, gerar_minuta
 
 
-def _unidades_no_texto(texto: str) -> list[str]:
-    """Detecta siglas de unidades já mencionadas no texto do PDF."""
-    achadas = []
-    for u in UNIDADES_CONHECIDAS:
-        if re.search(rf"\b{re.escape(u)}\b", texto or "", re.IGNORECASE):
-            achadas.append(u)
-    return achadas
+# =====================================================
+# HEURÍSTICA LOCAL (sem IA) — roda sempre
+# =====================================================
 
-
-def _tramitacoes_existentes(numero: str) -> set[str]:
-    """Conjunto de unidades já registradas (evita duplicar)."""
-    return {t["unidade"] for t in listar_tramitacoes(numero)}
-
-
-def analisar(numero: str, texto: str, caminho_pdf: Path) -> dict:
-    """
-    Fluxo completo:
-      1) IA resume e classifica
-      2) Persiste processo
-      3) Registra tramitações passadas (detectadas no texto)
-      4) Registra tramitações previstas (fluxo padrão)
-      5) IA sugere destino / assinatura / bloco
-      6) Gera minuta de despacho com base no modelo oficial
-      7) Salva análise completa
-      8) Marca o processo como 'analisado'
-    """
-    # 1) IA
-    r = resumir_processo(texto)
-
-    # 2) Persistir
-    hash_pdf = hashlib.md5((texto or "").encode("utf-8")).hexdigest()
-    salvar_processo(
-        numero=numero,
-        texto=texto,
-        resumo=r.get("resumo", ""),
-        tema=r.get("tema", ""),
-        urgencia=r.get("urgencia", ""),
-        caminho_pdf=caminho_pdf,
-        hash_pdf=hash_pdf,
-        atribuido=True,
-    )
-
-    # 3) Tramitações passadas
-    existentes = _tramitacoes_existentes(numero)
-    for u in _unidades_no_texto(texto):
-        if u not in existentes:
-            salvar_tramitacao(numero, u, agora(), tipo="passada", concluida=1)
-            existentes.add(u)
-
-    # 4) Tramitações previstas
-    for unidade, _desc in FLUXO_PADRAO_COADI:
-        if unidade not in existentes:
-            salvar_tramitacao(numero, unidade, "", tipo="prevista", concluida=0)
-
-    # 5) Destino / assinatura
-    try:
-        destino = sugerir_destino(texto, listar_tramitacoes(numero))
-    except Exception:
-        destino = {"proxima_unidade": "?", "precisa_bloco": False, "assinatura_necessaria": "?"}
-
-    # 6) Minuta de despacho
-    modelo_despacho = ""
-    for m in listar_modelos("despacho"):
-        if m.get("conteudo"):
-            modelo_despacho = m["conteudo"]
-            break
-
-    dados_minuta = {
-        "numero_processo": numero,
-        "resumo": r.get("resumo", ""),
-        "tema": r.get("tema", ""),
-        "urgencia": r.get("urgencia", ""),
-        "proximos_passos": r.get("proximos_passos", ""),
-        "destino": destino.get("proxima_unidade", ""),
-        "assinatura": destino.get("assinatura_necessaria", ""),
-        "precisa_bloco": destino.get("precisa_bloco", False),
+def _analise_local(texto: str, numero: str) -> dict:
+    """Extração determinística via regex. Nunca falha."""
+    return {
+        "numero": numero,
+        "tipo_processo": identificar_tipo_processo(texto),
+        "empenhos": extrair_empenhos(texto),
+        "notas_fiscais": extrair_notas_fiscais(texto),
+        "valores": extrair_valores(texto),
+        "datas": extrair_datas(texto),
+        "cnpjs": extrair_cnpjs(texto),
+        "emails": extrair_emails(texto),
+        "telefones": extrair_telefones(texto),
+        "checklist": gerar_checklist(identificar_tipo_processo(texto)),
     }
 
-    minuta = gerar_minuta(
-        tipo="despacho",
-        dados=dados_minuta,
-        contexto=r.get("proximos_passos", ""),
-        modelo_base=modelo_despacho,
+
+# =====================================================
+# ANÁLISE PRINCIPAL
+# =====================================================
+
+def analisar(
+    numero: str,
+    texto: str,
+    caminho_pdf: Optional[Path] = None,
+    usar_ia: bool = True,
+) -> dict:
+    """
+    Analisa um processo completo e salva no banco.
+
+    Retorna dict com tudo que foi extraído/gerado:
+      - local: {empenhos, notas_fiscais, valores, ...}
+      - ia: {resumo, tema, urgencia, ...}
+      - destino: {proxima_unidade, assinatura_necessaria}
+      - minuta: texto da minuta sugerida (se tipo exigir)
+    """
+    if not numero:
+        numero = extrair_numero_processo(texto) or "SEM_NUMERO"
+
+    # ---------- 1. Análise local (rápida, offline) ----------
+    local = _analise_local(texto, numero)
+
+    # ---------- 2. Análise IA (se habilitada) ----------
+    ia = {}
+    destino = {}
+    if usar_ia and len(texto) > 200:
+        try:
+            ia = resumir_processo(texto)
+        except Exception as e:
+            ia = {"resumo": f"[IA indisponível: {e}]"}
+
+        try:
+            tramitacoes = []  # populado abaixo, se houver
+            destino = sugerir_destino(texto, tramitacoes)
+        except Exception:
+            destino = {
+                "proxima_unidade": "NÃO IDENTIFICADO",
+                "precisa_bloco": False,
+                "assinatura_necessaria": "NÃO IDENTIFICADO",
+            }
+    else:
+        ia = {
+            "resumo": "Processo curto ou IA desabilitada.",
+            "tema": local["tipo_processo"],
+            "tipo_processo": local["tipo_processo"],
+            "urgencia": "",
+            "pendencias": "",
+            "proximos_passos": "",
+            "erros_encontrados": "",
+            "resolvivel_no_setor": "",
+            "fora_do_setor": "",
+            "base_legal": "",
+            "riscos": "",
+        }
+
+    # ---------- 3. Minuta (só se IA gerou algo útil) ----------
+    minuta = ""
+    if usar_ia and ia.get("resumo") and not ia["resumo"].startswith("[IA indisponível"):
+        tipo_minuta = _detectar_tipo_minuta(texto, local["tipo_processo"])
+        if tipo_minuta:
+            try:
+                minuta = gerar_minuta(
+                    tipo=tipo_minuta,
+                    dados=local,
+                    contexto=texto[:3000],
+                )
+            except Exception:
+                minuta = ""
+
+    # ---------- 4. Persistência ----------
+    salvar_processo(
+        numero=numero,
+        texto=texto[:50000],  # limita armazenamento
+        resumo=ia.get("resumo", ""),
+        tema=ia.get("tema") or local["tipo_processo"],
     )
 
-    # 7) Salvar análise
-    salvar_analise(
+    # Atualiza campos extras (urgencia, caminho_pdf, tipo_processo)
+    _atualizar_campos_processo(
         numero=numero,
-        proximos_passos=r.get("proximos_passos", ""),
-        erros_encontrados=r.get("erros_encontrados", ""),
-        resolvivel_no_setor=r.get("resolvivel_no_setor", ""),
-        fora_do_setor=r.get("fora_do_setor", ""),
-        minuta_gerada=minuta,
+        urgencia=ia.get("urgencia", ""),
+        tipo_processo=local["tipo_processo"],
+        caminho_pdf=str(caminho_pdf) if caminho_pdf else "",
+    )
+
+    salvar_analise(
+        numero_processo=numero,
+        resumo=ia.get("resumo", ""),
+        proximos_passos=ia.get("proximos_passos", ""),
+        erros_encontrados=ia.get("erros_encontrados", ""),
+        resolvivel_no_setor=ia.get("resolvivel_no_setor", ""),
+        fora_do_setor=ia.get("fora_do_setor", ""),
         destino_sugerido=destino.get("proxima_unidade", ""),
         assinatura_necessaria=destino.get("assinatura_necessaria", ""),
-        resumo=r.get("resumo", ""),
+        minuta_gerada=minuta,
+        modelo_ia=_modelo_usado(),
     )
 
-    # 8) Marcar
     marcar_analisado(numero)
-    return r
+
+    return {
+        "numero": numero,
+        "local": local,
+        "ia": ia,
+        "destino": destino,
+        "minuta": minuta,
+    }
 
 
-def reanalisar(numero: str, texto: str, caminho_pdf: Path) -> dict:
-    """Força nova análise de um processo já analisado."""
-    return analisar(numero, texto, caminho_pdf)
+# =====================================================
+# AUXILIARES INTERNOS
+# =====================================================
+
+def _detectar_tipo_minuta(texto: str, tipo_processo: str) -> str:
+    t = (texto or "").lower()
+    if "parecer" in t:
+        return "parecer"
+    if "despacho" in t:
+        return "despacho"
+    if "termo de referência" in t or "termo de referencia" in t:
+        return "tr"
+    if "ofício" in t or "oficio" in t:
+        return "oficio"
+    return ""
+
+
+def _modelo_usado() -> str:
+    try:
+        from ia_local import ollama_disponivel, OLLAMA_MODEL
+        if ollama_disponivel():
+            return f"ollama:{OLLAMA_MODEL}"
+        return "gemini"
+    except Exception:
+        return "desconhecido"
+
+
+def _atualizar_campos_processo(
+    numero: str,
+    urgencia: str,
+    tipo_processo: str,
+    caminho_pdf: str,
+):
+    """Upsert parcial — não sobrescreve campos já preenchidos."""
+    from banco import conectar
+    conn = conectar()
+    cur = conn.cursor()
+    cur.execute(
+        """
+        UPDATE processos
+        SET urgencia     = COALESCE(NULLIF(?, ''), urgencia),
+            tipo_processo = COALESCE(NULLIF(?, ''), tipo_processo),
+            caminho_pdf   = COALESCE(NULLIF(?, ''), caminho_pdf)
+        WHERE numero = ?
+        """,
+        (urgencia, tipo_processo, caminho_pdf, numero),
+    )
+    conn.commit()
+    conn.close()

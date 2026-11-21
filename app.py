@@ -9,7 +9,11 @@ import streamlit as st
 from banco import (
     inicializar, listar_processos, listar_tramitacoes, ultima_analise,
     listar_modelos, salvar_modelo, get_config, set_config,
+    buscar_processos, listar_atribuidos, listar_medicoes,
+    obter_detalhe_processo,
 )
+from orientador import calcular_proximo_passo, calcular_alerta
+from processos_relacionados import localizar_relacionados
 from analisador_sei import analisar
 from utils import extrair_numero_processo
 from ia_local import _chamar
@@ -38,7 +42,6 @@ def get_base64_image(image_path: Path) -> str:
 
 
 def disparar_robo_sei():
-    """Abre o robô Selenium em processo separado (não bloqueia o Streamlit)."""
     try:
         python_exe = sys.executable
         flags = subprocess.CREATE_NEW_CONSOLE if os.name == "nt" else 0
@@ -50,6 +53,11 @@ def disparar_robo_sei():
         return True, "Robô iniciado em nova janela. Faça o login no Chrome que abriu."
     except Exception as e:
         return False, f"Erro ao iniciar o robô: {e}"
+
+
+@st.cache_data(ttl=30)
+def _listar_processos_cached():
+    return [dict(p) for p in listar_processos()]
 
 
 # ------------------------------------------------------------------
@@ -93,7 +101,7 @@ st.markdown("""
 # ------------------------------------------------------------------
 # SESSÃO
 # ------------------------------------------------------------------
-for k, v in {"no_painel": False, "aba_atual": "home"}.items():
+for k, v in {"no_painel": False, "aba_atual": "home", "menu_anterior": None}.items():
     if k not in st.session_state:
         st.session_state[k] = v
 
@@ -104,22 +112,19 @@ for k, v in {"no_painel": False, "aba_atual": "home"}.items():
 if not st.session_state["no_painel"]:
     st.title("Bem-vindo ao Painel COADI-SPI-GAEB")
     st.write("Sistema de apoio à análise de processos do SEI-RN.")
-
     st.markdown("---")
     st.subheader("1. Acessar o SEI + Iniciar Robô")
     st.write(
-        "Clique no botão abaixo para **abrir o SEI e iniciar o robô de varredura** ou acesse diretamente "
-        "para começar a ler os processos de lá."
+        "Clique no botão abaixo para **abrir o SEI e iniciar o robô de varredura**."
     )
-    
-    # Botão principal que abre o SEI-RN em uma nova aba do navegador instantaneamente
+
     st.markdown(
         '<a href="https://sei.rn.gov.br/sei/" target="_blank">'
         '<button style="width:100%; background-color:#004b8d; color:white; padding:12px 20px; '
         'border:none; border-radius:8px; font-size:16px; font-weight:bold; cursor:pointer; margin-bottom:10px;">'
         '🌐 Abrir SEI-RN (Começar a ler os processos)'
         '</button></a>',
-        unsafe_allow_html=True
+        unsafe_allow_html=True,
     )
 
     col_a, col_b = st.columns(2)
@@ -135,19 +140,304 @@ if not st.session_state["no_painel"]:
 # ==================================================================
 # PAINEL
 # ==================================================================
+# ==================================================================
+# PAINEL
+# ==================================================================
 else:
-    st.sidebar.title("COADI-SPI-GAEB")
-    if st.sidebar.button("⬅️ Voltar para a Página Inicial"):
+    # ---------- SIDEBAR ----------
+    st.sidebar.markdown(
+        f"""
+        <div style="padding:8px 4px 16px 4px;">
+            <div style="font-size:11px; letter-spacing:2px;
+                color:{PALETA['azul_medio']}; font-weight:800;">
+                COADI · SPI · GAEB
+            </div>
+            <div style="font-size:20px; font-weight:800;
+                color:{PALETA['azul_escuro']}; margin-top:2px;">
+                Painel SEI-RN
+            </div>
+        </div>
+        """,
+        unsafe_allow_html=True,
+    )
+    if st.sidebar.button("⬅️ Sair do Painel", use_container_width=True):
         st.session_state["no_painel"] = False
         st.rerun()
 
-    menu = st.sidebar.radio("Menu", [
-        "🏠 Início (Cards)",
-        "💬 Consulta Livre / Dúvidas IA",
-        "⚙️ Configurações",
-        "📚 Modelos Oficiais",
-    ])
+    st.sidebar.markdown("---")
+    menu = st.sidebar.radio(
+        "Navegação",
+        [
+            "🔍 Buscar Processo",
+            "📥 Atribuídos a Mim",
+            "🏗️ Medições",
+            "📊 Visão Geral",
+            "💬 Consulta Livre",
+            "⚙️ Configurações",
+            "📚 Modelos Oficiais",
+        ],
+        label_visibility="collapsed",
+    )
 
+    if st.session_state["menu_anterior"] != menu:
+        st.session_state["menu_anterior"] = menu
+
+    # ==============================================================
+    # TELA: BUSCAR PROCESSO
+    # ==============================================================
+    if menu == "🔍 Buscar Processo":
+        st.markdown("## 🔍 Buscar Processo")
+        st.caption("Digite número, tema ou trecho do resumo. Máx. 50 resultados.")
+
+        termo = st.text_input("Buscar", placeholder="Ex: 12345.123456/2024-01 ou 'medição'")
+
+        resultados = buscar_processos(termo, limite=50)
+
+        if not resultados:
+            st.info("Nenhum processo encontrado. Rode o robô ou faça upload para popular o banco.")
+        else:
+            st.markdown(f"**{len(resultados)} processo(s)** encontrados:")
+            for p in resultados:
+                with st.container():
+                    c1, c2, c3 = st.columns([3, 2, 1])
+                    with c1:
+                        st.markdown(f"**{p['numero']}**")
+                        st.caption(p.get("tema") or "—")
+                    with c2:
+                        urg = (p.get("urgencia") or "—").upper()
+                        st.caption(f"Urgência: {urg}")
+                    with c3:
+                        if st.button("Abrir →", key=f"abrir_{p['numero']}", use_container_width=True):
+                            st.session_state["processo_selecionado"] = p["numero"]
+                            st.session_state["menu_anterior"] = None  # força
+                            st.rerun()
+                    st.divider()
+
+    # ==============================================================
+    # TELA: ATRIBUÍDOS A MIM
+    # ==============================================================
+    elif menu == "📥 Atribuídos a Mim":
+        st.markdown("## 📥 Atribuídos a Mim")
+        st.caption("Processos com atribuido=1 no banco. Para atualizar, rode o robô.")
+
+        procs = listar_atribuidos(limite=100)
+        if not procs:
+            st.info("Nenhum processo atribuído. Rode o robô para popular o banco.")
+        else:
+            st.markdown(f"**{len(procs)} processo(s) atribuído(s):**")
+            for p in procs:
+                c1, c2, c3 = st.columns([3, 2, 1])
+                with c1:
+                    st.markdown(f"**{p['numero']}**")
+                    st.caption(p.get("tema") or "—")
+                with c2:
+                    urg = (p.get("urgencia") or "—").upper()
+                    st.caption(f"Urgência: {urg}")
+                with c3:
+                    if st.button("Abrir →", key=f"atr_{p['numero']}", use_container_width=True):
+                        st.session_state["processo_selecionado"] = p["numero"]
+                        st.session_state["menu_anterior"] = None
+                        st.rerun()
+                st.divider()
+
+    # ==============================================================
+    # TELA: MEDIÇÕES
+    # ==============================================================
+    elif menu == "🏗️ Medições":
+        st.markdown("## 🏗️ Processos com Medição")
+        procs = listar_medicoes(limite=100)
+        if not procs:
+            st.info("Nenhum processo de medição identificado.")
+        else:
+            for p in procs:
+                c1, c2, c3 = st.columns([3, 2, 1])
+                with c1:
+                    st.markdown(f"**{p['numero']}**")
+                    st.caption(p.get("tema") or "—")
+                with c2:
+                    st.caption(f"Urgência: {(p.get('urgencia') or '—').upper()}")
+                with c3:
+                    if st.button("Abrir →", key=f"med_{p['numero']}", use_container_width=True):
+                        st.session_state["processo_selecionado"] = p["numero"]
+                        st.session_state["menu_anterior"] = None
+                        st.rerun()
+                st.divider()
+
+    # ==============================================================
+    # TELA: DETALHE DO PROCESSO (aberta ao clicar)
+    # ==============================================================
+    elif st.session_state.get("processo_selecionado"):
+        numero = st.session_state["processo_selecionado"]
+
+        if st.button("⬅️ Voltar à busca"):
+            st.session_state["processo_selecionado"] = None
+            st.rerun()
+
+        detalhe = obter_detalhe_processo(numero)
+        proc = detalhe.get("processo")
+        analise = detalhe.get("analise")
+        tramitacoes = detalhe.get("tramitacoes") or []
+
+        if not proc:
+            st.error(f"Processo {numero} não encontrado no banco.")
+        else:
+            # ---------- CABEÇALHO ----------
+            st.markdown(f"## 📋 {numero}")
+            c1, c2, c3 = st.columns(3)
+            c1.metric("Tema", proc.get("tema") or "—")
+            c2.metric("Urgência", (proc.get("urgencia") or "—").upper())
+            c3.metric("Analisado", "Sim" if proc.get("analisado") else "Não")
+
+            # ---------- PRÓXIMO PASSO (destaque) ----------
+            orient = calcular_proximo_passo(detalhe)
+            alerta = calcular_alerta(orient["urgencia"])
+
+            st.markdown("### 🎯 Próximo Passo")
+            st.markdown(
+                f"""
+                <div style="background:{PALETA['azul_gelo']};
+                            border-left:6px solid {PALETA['azul_medio']};
+                            border-radius:10px; padding:18px 22px;
+                            margin-bottom:14px;">
+                    <div style="font-size:20px; font-weight:800;
+                                color:{PALETA['azul_escuro']}; margin-bottom:6px;">
+                        {orient['passo']}
+                    </div>
+                    <div style="font-size:13px; color:{PALETA['cinza']};">
+                        <b>Documento a produzir:</b> {orient['tipo_documento']} &nbsp;|&nbsp;
+                        <b>Destino:</b> {orient['destino']} &nbsp;|&nbsp;
+                        <b>Alerta:</b> {alerta['texto']}
+                    </div>
+                </div>
+                """,
+                unsafe_allow_html=True,
+            )
+
+            with st.expander("✅ Ações sugeridas", expanded=True):
+                for a in orient["acoes"]:
+                    st.markdown(f"- {a}")
+
+            # ---------- RESUMO DA IA ----------
+            st.markdown("### 📝 Resumo (IA)")
+            st.write((analise or {}).get("resumo") or "—")
+
+            # ---------- MINUTA PRONTA ----------
+            st.markdown("### ✍️ Minuta Pronta (rascunho)")
+            minuta = (analise or {}).get("minuta_gerada") or ""
+            if not minuta:
+                st.info("Nenhuma minuta gerada. Rode o robô com IA habilitada ou use a Consulta Livre.")
+            else:
+                st.text_area("Conteúdo da minuta", value=minuta, height=280, key=f"min_{numero}")
+
+                col_a, col_b = st.columns(2)
+                with col_a:
+                    if st.button("📋 Copiar para área de transferência"):
+                        # Streamlit não copia direto — mostramos texto puro abaixo
+                        st.code(minuta, language="text")
+                        st.caption("Selecione e copie (Ctrl+C).")
+                with col_b:
+                    st.download_button(
+                        "💾 Baixar .txt",
+                        data=minuta.encode("utf-8"),
+                        file_name=f"{numero.replace('/','_').replace('.','_')}_minuta.txt",
+                        mime="text/plain",
+                        key=f"dl_{numero}",
+                    )
+
+            # ---------- TIMELINE ----------
+            st.markdown("### 🔄 Tramitações")
+            if not tramitacoes:
+                st.caption("Nenhuma tramitação registrada.")
+            else:
+                for t in tramitacoes:
+                    icone = "🟢" if t.get("concluida") else "🔴"
+                    st.markdown(
+                        f"{icone} **{t.get('unidade', '—')}** — "
+                        f"{t.get('tipo', '—')} ({t.get('data', '—')})"
+                    )
+
+            # ---------- RELACIONADOS ----------
+            st.markdown("### 🔗 Processos Relacionados")
+            texto_proc = proc.get("texto") or ""
+            if texto_proc:
+                relacionados = localizar_relacionados(texto_proc, numero)
+                if not relacionados:
+                    st.caption("Nenhum processo relacionado identificado no texto.")
+                else:
+                    for r in relacionados[:20]:
+                        st.markdown(f"- `{r}`")
+            else:
+                st.caption("Texto do processo não armazenado.")
+
+            # ---------- PDF ----------
+            st.markdown("### 📎 Documento do SEI")
+            caminho_pdf = proc.get("caminho_pdf") or ""
+            if caminho_pdf and Path(caminho_pdf).exists():
+                with open(caminho_pdf, "rb") as f:
+                    st.download_button(
+                        "📥 Baixar PDF do processo",
+                        data=f.read(),
+                        file_name=Path(caminho_pdf).name,
+                        mime="application/pdf",
+                        key=f"pdf_{numero}",
+                    )
+            else:
+                st.caption("PDF não encontrado no disco.")
+
+    # ==============================================================
+    # VISÃO GERAL
+    # ==============================================================
+    elif menu == "📊 Visão Geral":
+        st.markdown("## 📊 Visão Geral")
+        procs = _listar_processos_cached()
+        if not procs:
+            st.info("Banco vazio.")
+        else:
+            urgentes = [p for p in procs if (p.get("urgencia") or "").lower() == "alta"]
+            c1, c2, c3 = st.columns(3)
+            c1.metric("Total", len(procs))
+            c2.metric("Urgentes", len(urgentes))
+            c3.metric("Analisados", sum(1 for p in procs if p.get("analisado")))
+
+    # ==============================================================
+    # CONSULTA LIVRE (mantida)
+    # ==============================================================
+    elif menu == "💬 Consulta Livre":
+        st.markdown("## 💬 Consulta Livre")
+        pergunta = st.text_area("Sua dúvida", height=140)
+        if st.button("Enviar", type="primary") and pergunta.strip():
+            with st.spinner("Consultando IA..."):
+                try:
+                    resp = _chamar(pergunta)
+                    st.markdown("### 📝 Resposta")
+                    st.write(resp)
+                    st.download_button(
+                        "💾 Baixar .txt",
+                        data=resp.encode("utf-8"),
+                        file_name="resposta.txt",
+                        mime="text/plain",
+                    )
+                except Exception as e:
+                    st.error(f"Erro: {e}")
+
+    # ==============================================================
+    # CONFIGURAÇÕES
+    # ==============================================================
+    elif menu == "⚙️ Configurações":
+        st.markdown("## ⚙️ Configurações")
+        if st.button("Testar IA"):
+            try:
+                r = _chamar("Diga apenas OK", system="Assistente.")
+                st.success(f"✅ {r[:200]}")
+            except Exception as e:
+                st.error(f"❌ {e}")
+
+    # ==============================================================
+    # MODELOS
+    # ==============================================================
+    elif menu == "📚 Modelos Oficiais":
+        st.markdown("## 📚 Modelos Oficiais")
+        st.caption("Em breve.")
     # --------------------------------------------------------------
     # CARDS
     # --------------------------------------------------------------
@@ -155,9 +445,14 @@ else:
         st.title("O que vamos fazer hoje?")
 
         def card(titulo, desc, img_nome, key, destino, botao="Acessar"):
-            img_b64 = get_base64_image(PASTA_IMAGENS / img_nome)
-            bg = (f"background-image:url('data:image/png;base64,{img_b64}');"
-                  if img_b64 else "background-color:#004b8d;")
+            img_path = PASTA_IMAGENS / img_nome
+            img_b64 = get_base64_image(img_path)
+            bg = (
+                f"background-image:url('data:image/png;base64,{img_b64}');"
+                if img_b64 else "background-color:#004b8d;"
+            )
+            if not img_b64:
+                st.caption(f"⚠️ Imagem `{img_nome}` não encontrada em `imagens/`.")
             st.markdown(
                 f'<div class="card-netflix" style="{bg}">'
                 f'  <div class="card-overlay"></div>'
@@ -202,9 +497,10 @@ else:
     # DÚVIDAS
     # --------------------------------------------------------------
     elif menu == "💬 Consulta Livre / Dúvidas IA" or st.session_state["aba_atual"] == "duvidas":
-        if st.button("⬅️ Voltar"):
-            st.session_state["aba_atual"] = "home"
-            st.rerun()
+        if st.session_state["aba_atual"] == "duvidas" and menu != "💬 Consulta Livre / Dúvidas IA":
+            if st.button("⬅️ Voltar"):
+                st.session_state["aba_atual"] = "home"
+                st.rerun()
         st.header("💬 Consulta Livre / Dúvidas IA")
         st.write("Dúvidas sobre Lei 14.133/21, normas do SEI-RN, pareceres, TFDs, TRs, relatórios.")
 
@@ -238,7 +534,7 @@ else:
                                 elif arq.type == "text/plain":
                                     texto_contexto += arq.read().decode("utf-8", errors="ignore") + "\n"
                                 else:
-                                    st.info(f"A IA não lê o texto de '{arq.name}' (imagem), mas pode responder pela sua dúvida escrita.")
+                                    st.info(f"A IA não lê texto de '{arq.name}' (imagem).")
                             except Exception as e:
                                 st.warning(f"Erro ao ler {arq.name}: {e}")
 
@@ -278,7 +574,7 @@ Responda de forma técnica, formal e prática. Se for para gerar um documento
             st.session_state["aba_atual"] = "home"
             st.rerun()
         st.header("📊 Visão Geral")
-        procs = listar_processos()
+        procs = _listar_processos_cached()
         if not procs:
             st.info("Nenhum processo analisado ainda.")
         else:
@@ -303,17 +599,25 @@ Responda de forma técnica, formal e prática. Se for para gerar um documento
         uploaded_file = st.file_uploader("Escolha um PDF", type="pdf")
         if uploaded_file and st.button("Analisar PDF"):
             with st.spinner("Analisando..."):
-                caminho_pdf = PASTA_PDF / uploaded_file.name
-                with open(caminho_pdf, "wb") as f:
-                    f.write(uploaded_file.getbuffer())
-                from pypdf import PdfReader
                 try:
+                    caminho_pdf = PASTA_PDF / uploaded_file.name
+                    with open(caminho_pdf, "wb") as f:
+                        f.write(uploaded_file.getbuffer())
+
+                    from pypdf import PdfReader
                     texto = "\n".join(
                         pg.extract_text() or "" for pg in PdfReader(str(caminho_pdf)).pages
                     )
                     numero = extrair_numero_processo(texto) or uploaded_file.name.replace(".pdf", "")
-                    analisar(numero, texto, caminho_pdf)
+                    resultado = analisar(numero, texto, caminho_pdf)
                     st.success(f"✅ Processo **{numero}** analisado!")
+                    with st.expander("Ver detalhes"):
+                        st.json({
+                            "local": resultado["local"],
+                            "ia": resultado["ia"],
+                            "destino": resultado["destino"],
+                        })
+                    _listar_processos_cached.clear()
                 except Exception as e:
                     st.error(f"Erro: {e}")
 
@@ -325,7 +629,7 @@ Responda de forma técnica, formal e prática. Se for para gerar um documento
             st.session_state["aba_atual"] = "home"
             st.rerun()
         st.header("🏗️ Obras Públicas")
-        procs = [p for p in listar_processos() if "obra" in (p.get("tema") or "").lower()]
+        procs = [p for p in _listar_processos_cached() if "obra" in (p.get("tema") or "").lower()]
         if not procs:
             st.info("Nenhum processo de obra identificado.")
         for p in procs:
@@ -343,7 +647,7 @@ Responda de forma técnica, formal e prática. Se for para gerar um documento
             st.session_state["aba_atual"] = "home"
             st.rerun()
         st.header("🔄 Fluxo de Tramitação")
-        procs = listar_processos()
+        procs = _listar_processos_cached()
         if procs:
             num = st.selectbox("Processo", [p["numero"] for p in procs])
             for t in listar_tramitacoes(num):

@@ -1,29 +1,71 @@
-# Ambiente Python
-.venv/
+# =====================================================
+# COADI-SPI-GAEB · .gitignore
+# =====================================================
+
+# ---------- PYTHON ----------
 __pycache__/
-*.pyc
-*.pyo
-*.pyd
+*.py[cod]
+*$py.class
+*.so
+.Python
+build/
+dist/
+*.egg-info/
+.eggs/
+.pytest_cache/
+.mypy_cache/
+.ruff_cache/
+.venv/
+venv/
+env/
+ENV/
 
-# Segredos (NUNCA envie para o GitHub)
-.env
+# ---------- STREAMLIT ----------
+# Contém chaves (GEMINI_API_KEY). NUNCA versionar.
 .streamlit/secrets.toml
-secrets.toml
 
-# Temporários
+# ---------- AMBIENTE ----------
+.env
+.env.*
+!.env.example
+
+# ---------- DADOS SENSÍVEIS ----------
+# Banco SQLite com dados de processos e chave Gemini
+dados/
+*.db
+*.sqlite
+*.sqlite3
+
+# PDFs de processos (contêm dados pessoais / sigilosos)
+pdfs_processos/
+*.pdf
+
+# Templates .docx (contêm modelos internos do órgão)
+templates/
+*.docx
+
+# Imagens de cards (opcional — remova se quiser versionar)
+imagens/
+*.png
+*.jpg
+*.jpeg
+
+# Downloads residuais do robô
+*.crdownload
+*.part
+
+# ---------- LOGS ----------
+logs/
 *.log
-*.tmp
-*.bak
-~$*
+loguru.log*
 
-# Sistema
+# ---------- IDE / SO ----------
+.vscode/
+.idea/
+*.swp
+*.swo
 .DS_Store
 Thumbs.db
-desktop.ini
 
-# VS Code
-.vscode/
-
-# Mantém os placeholders
-!dados/.gitkeep
-!templates/.gitkeep
+# ---------- CACHE STREAMLIT ----------
+.cache/

@@ -443,4 +443,10 @@ def iniciar_varredura_sei():
 
 
 if __name__ == "__main__":
-    iniciar_varredura_sei()
+    try:
+        iniciar_varredura_sei()
+    except Exception as e:
+        print(f"\n❌ ERRO FATAL: {e}")
+        import traceback
+        traceback.print_exc()
+        input("\nPressione ENTER para fechar...")
