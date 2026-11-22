@@ -1,362 +1,122 @@
 # processos_relacionados.py
-# Descoberta e organização de processos relacionados
+# Descoberta, rastreamento e consolidação de processos relacionados no SEI-RN
+# Evita redundâncias, pedidos duplicados e dados incompletos entre processos vinculados/apensos
 
 import re
-from typing import Dict
-from typing import List
-from typing import Set
+from typing import Dict, List, Set, Any, Optional
+from utils import normalizar_processo, REGEX_PROCESSO
 
 
 # ---------------------------------------------------------
-# REGEX PROCESSO SEI
+# EXTRAÇÃO DE PROCESSOS RELACIONADOS
 # ---------------------------------------------------------
 
-REGEX_PROCESSO = re.compile(
-    r"\b\d{5,8}\.?\d{6}/?\d{4}-?\d{2}\b"
-)
-
-
-# ---------------------------------------------------------
-# NORMALIZAÇÃO
-# ---------------------------------------------------------
-
-def normalizar_numero_processo(
-    processo: str
-):
-
-    if not processo:
-        return ""
-
-    numeros = re.sub(
-        r"\D",
-        "",
-        processo
-    )
-
-    if len(numeros) == 20:
-
-        return (
-            f"{numeros[:8]}"
-            f".{numeros[8:14]}"
-            f"/{numeros[14:18]}"
-            f"-{numeros[18:]}"
-        )
-
-    if len(numeros) == 17:
-
-        return (
-            f"{numeros[:5]}"
-            f".{numeros[5:11]}"
-            f"/{numeros[11:15]}"
-            f"-{numeros[15:]}"
-        )
-
-    return processo
-
-
-# ---------------------------------------------------------
-# EXTRAIR PROCESSOS
-# ---------------------------------------------------------
-
-def localizar_processos(
-    texto: str
-) -> List[str]:
-
+def localizar_processos(texto: str) -> List[str]:
+    """Localiza e normaliza todos os números de processo SEI no texto."""
     if not texto:
         return []
-
     encontrados = REGEX_PROCESSO.findall(texto)
-
     resultado = []
-
     for item in encontrados:
-
-        proc = normalizar_numero_processo(item)
-
-        if proc not in resultado:
+        proc = normalizar_processo(item)
+        if proc and proc not in resultado:
             resultado.append(proc)
-
     return resultado
 
 
-# ---------------------------------------------------------
-# PROCESSOS RELACIONADOS
-# ---------------------------------------------------------
-
-def localizar_relacionados(
-    texto: str,
-    processo_principal: str = ""
-):
-
-    processos = localizar_processos(texto)
-
-    if processo_principal:
-
-        principal = normalizar_numero_processo(
-            processo_principal
-        )
-
-        processos = [
-            p
-            for p in processos
-            if p != principal
-        ]
-
-    return processos
+def localizar_relacionados(texto: str, processo_principal: str = "") -> List[str]:
+    """Retorna lista de processos relacionados excluindo o processo principal."""
+    todos = localizar_processos(texto)
+    principal_norm = normalizar_processo(processo_principal)
+    return [p for p in todos if p != principal_norm]
 
 
 # ---------------------------------------------------------
-# IDENTIFICAÇÃO DE TIPO
+# IDENTIFICAÇÃO DO TIPO DE RELAÇÃO ENTRE PROCESSOS
 # ---------------------------------------------------------
 
-def identificar_tipo_relacao(
-    texto: str
-):
-
+def identificar_tipo_relacao(texto: str) -> str:
+    """Identifica o vínculo material entre os processos."""
     t = (texto or "").lower()
-
-    if "medição" in t or "boletim de medição" in t:
+    if any(k in t for k in ["apenso", "apensamento", "anexo"]):
+        return "APENSAMENTO"
+    if any(k in t for k in ["medição", "medicao"]):
         return "MEDICAO"
-
-    if "nota de empenho" in t:
+    if "empenho" in t or "nota de empenho" in t:
         return "EMPENHO"
-
-    if "nota fiscal" in t:
-        return "NOTA_FISCAL"
-
-    if "pagamento" in t:
+    if "nota fiscal" in t or "fatura" in t:
         return "PAGAMENTO"
-
-    if "contrato" in t:
-        return "CONTRATO"
-
-    if "aditivo" in t:
-        return "ADITIVO"
-
-    if "apostilamento" in t:
+    if "aditivo" in t or "prorrogação" in t:
+        return "TERMO_ADITIVO"
+    if "apostilamento" in t or "reajuste" in t:
         return "APOSTILAMENTO"
-
-    if "ata de registro de preços" in t:
-        return "ARP"
-
-    if "termo de referência" in t:
-        return "TR"
-
-    if "etp" in t:
-        return "ETP"
-
-    if "documento de formalização da demanda" in t:
-        return "DFD"
-
-    return "GERAL"
+    if "contrato" in t or "licitação" in t or "edital" in t:
+        return "PROCESSO_MAE_CONTRATO"
+    return "RELACIONADO_GERAL"
 
 
 # ---------------------------------------------------------
-# CONSTRÓI GRAFO
+# CONSOLIDAÇÃO INTELIGENTE DE DADOS ENTRE PROCESSOS
 # ---------------------------------------------------------
 
-def construir_grafo_processos(
-    registros: List[Dict]
-):
-
-    grafo = {}
-
-    for item in registros:
-
-        processo = item.get(
-            "numero_processo",
-            ""
-        )
-
-        relacionados = item.get(
-            "processos_relacionados",
-            []
-        )
-
-        if processo not in grafo:
-            grafo[processo] = set()
-
-        for r in relacionados:
-
-            grafo[processo].add(r)
-
-            if r not in grafo:
-                grafo[r] = set()
-
-            grafo[r].add(processo)
-
-    return grafo
-
-
-# ---------------------------------------------------------
-# OBTÉM REDE COMPLETA
-# ---------------------------------------------------------
-
-def rede_relacionada(
-    processo_inicial: str,
-    grafo: Dict
-):
-
-    visitados: Set[str] = set()
-
-    fila = [
-        processo_inicial
-    ]
-
-    while fila:
-
-        atual = fila.pop(0)
-
-        if atual in visitados:
-            continue
-
-        visitados.add(atual)
-
-        for vizinho in grafo.get(atual, []):
-
-            if vizinho not in visitados:
-                fila.append(vizinho)
-
-    return sorted(
-        list(visitados)
+def consolidar_dados_com_relacionados(
+    dados_processo: Dict[str, Any],
+    texto_completo: str,
+    processos_relacionados: Optional[List[str]] = None,
+) -> Dict[str, Any]:
+    """
+    Consolida dados somente de processos relacionados explicitamente confirmados.
+    Garante que contratos, empenhos, portarias e certidões já existentes no processo-mãe
+    ou apenso NÃO sejam solicitados novamente por engano.
+    """
+    from banco import obter_processo, obter_detalhe_processo
+    from utils import (
+        extrair_contratos, extrair_empenhos, extrair_notas_fiscais,
+        extrair_valores, extrair_cnpjs, extrair_ids_documento
     )
 
+    num_principal = dados_processo.get("numero", "")
+    relacionados = processos_relacionados if processos_relacionados is not None else []
 
-# ---------------------------------------------------------
-# RESUMO PROCESSUAL
-# ---------------------------------------------------------
+    # Listas consolidadas
+    contratos_consolidados = list(dados_processo.get("contratos") or [])
+    empenhos_consolidados = list(dados_processo.get("empenhos") or [])
+    nfs_consolidadas = list(dados_processo.get("notas_fiscais") or [])
+    valores_consolidados = list(dados_processo.get("valores") or [])
+    ids_consolidados = list(dados_processo.get("ids_documentos") or [])
+    documentos_encontrados_nos_pais = []
 
-def criar_resumo_relacoes(
-    processo_principal: str,
-    processos_relacionados: List[str]
-):
+    for rel_num in relacionados:
+        # Busca se o processo relacionado já foi analisado ou gravado no banco
+        p_banco = obter_processo(rel_num)
+        if p_banco:
+            # Recupera dados do processo relacionado
+            t_rel = p_banco.get("texto") or ""
+            c_rel = extrair_contratos(t_rel)
+            e_rel = extrair_empenhos(t_rel)
+            ids_rel = extrair_ids_documento(t_rel)
 
-    return {
+            for c in c_rel:
+                if c not in contratos_consolidados:
+                    contratos_consolidados.append(c)
+                    documentos_encontrados_nos_pais.append(f"Contrato {c} (no Processo Relacionado {rel_num})")
 
-        "processo_principal":
-            processo_principal,
+            for e in e_rel:
+                if e not in empenhos_consolidados:
+                    empenhos_consolidados.append(e)
+                    documentos_encontrados_nos_pais.append(f"Empenho {e} (no Processo Relacionado {rel_num})")
 
-        "quantidade_relacionados":
-            len(processos_relacionados),
+            for i in ids_rel:
+                if i not in ids_consolidados:
+                    ids_consolidados.append(i)
 
-        "processos_relacionados":
-            processos_relacionados
+    dados_atualizados = dict(dados_processo)
+    dados_atualizados["contratos"] = contratos_consolidados
+    dados_atualizados["empenhos"] = empenhos_consolidados
+    dados_atualizados["notas_fiscais"] = nfs_consolidadas
+    dados_atualizados["valores"] = valores_consolidados
+    dados_atualizados["ids_documentos"] = ids_consolidados
+    dados_atualizados["processos_relacionados"] = relacionados
+    dados_atualizados["documentos_em_processos_relacionados"] = documentos_encontrados_nos_pais
 
-    }
-
-
-# ---------------------------------------------------------
-# CLASSIFICAÇÃO DE OBRA
-# ---------------------------------------------------------
-
-def parece_processo_obra(
-    texto: str
-):
-
-    t = (texto or "").lower()
-
-    palavras = [
-
-        "obra",
-
-        "reforma",
-
-        "ampliação",
-
-        "ampliacao",
-
-        "construção",
-
-        "construcao",
-
-        "projeto básico",
-
-        "projeto basico",
-
-        "engenharia",
-
-        "boletim de medição",
-
-        "memorial descritivo",
-
-        "cronograma físico",
-
-        "cronograma fisico",
-
-    ]
-
-    return any(
-        palavra in t
-        for palavra in palavras
-    )
-
-
-# ---------------------------------------------------------
-# CLASSIFICAÇÃO DE CONTRATO
-# ---------------------------------------------------------
-
-def parece_processo_contrato(
-    texto: str
-):
-
-    t = (texto or "").lower()
-
-    palavras = [
-
-        "contrato",
-
-        "aditivo",
-
-        "apostilamento",
-
-        "vigência",
-
-        "vigencia",
-
-        "execução contratual",
-
-        "execucao contratual",
-
-    ]
-
-    return any(
-        palavra in t
-        for palavra in palavras
-    )
-
-
-# ---------------------------------------------------------
-# PRINCIPAL
-# ---------------------------------------------------------
-
-def analisar_relacionamentos(
-    texto: str,
-    numero_processo: str
-):
-
-    relacionados = localizar_relacionados(
-        texto,
-        numero_processo
-    )
-
-    return {
-
-        "processo_principal":
-            numero_processo,
-
-        "processos_relacionados":
-            relacionados,
-
-        "quantidade":
-            len(relacionados),
-
-        "tipo_relacao":
-            identificar_tipo_relacao(texto),
-
-        "e_obra":
-            parece_processo_obra(texto),
-
-        "e_contrato":
-            parece_processo_contrato(texto)
-
-    }
+    return dados_atualizados

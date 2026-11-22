@@ -188,6 +188,23 @@ def pagamento_identificado(
     )
 
 
+def pagamento_concluido(texto: str) -> bool:
+    """True somente quando o texto registra quitação ou crédito efetivamente realizado."""
+    t = (texto or "").lower()
+    termos = (
+        "pagamento efetuado",
+        "pagamento realizado",
+        "pagamento concluído",
+        "pagamento concluido",
+        "crédito efetivado",
+        "credito efetivado",
+        "comprovante de pagamento",
+        "ordem bancária paga",
+        "ordem bancaria paga",
+    )
+    return any(termo in t for termo in termos)
+
+
 # =====================================================
 # EMPENHO
 # =====================================================
@@ -338,7 +355,7 @@ def status_medicao(
         ) > 0
     )
 
-    pago = pagamento_identificado(
+    pago = pagamento_concluido(
         texto
     )
 
@@ -498,6 +515,9 @@ def analisar_medicao(
 
         "pagamento_identificado":
             pagamento_identificado(texto),
+
+        "pagamento_concluido":
+            pagamento_concluido(texto),
 
         "status":
             status_medicao(texto)

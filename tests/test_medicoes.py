@@ -134,40 +134,6 @@ def test_sem_pagamento():
 
 
 # =====================================================
-# ENGENHEIRO
-# =====================================================
-
-def localizar_engenheiro(
-    texto: str
-):
-
-    linhas = texto.splitlines()
-
-    for i, linha in enumerate(linhas):
-
-        l = linha.lower()
-
-        if (
-            "engenheiro" in l
-            or "eng." in l
-        ):
-
-            # tenta próxima linha
-            if i + 1 < len(linhas):
-
-                proxima = linhas[i + 1].strip()
-
-                if proxima:
-                    return proxima
-
-            return linha.strip()
-
-        if "crea" in l:
-            return linha.strip()
-
-    return None
-
-# =====================================================
 # FISCAL
 # =====================================================
 

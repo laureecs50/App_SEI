@@ -1,213 +1,281 @@
 # analisador_sei.py
-# Orquestrador central: recebe texto + PDF de um processo
-# e roda TODAS as análises + IA, salvando no banco.
-# COADI / SPI / GAEB
+# Orquestrador Central de Análise Individualizada de Processos do SEI-RN
+# Integração Heurística Determinística + IA Híbrida + Modelos de Sucesso
+# Foco em SEAD-RN e SESAP-RN (Leis 14.133/2021 e 8.666/1993)
 
 from pathlib import Path
-from typing import Optional
+import json
+from typing import Optional, Dict, Any, List
 
 from banco import (
-    salvar_processo,
+    salvar_processo_completo,
     salvar_analise,
     salvar_tramitacao,
-    marcar_analisado,
     obter_processo,
     ultima_analise,
 )
 from utils import (
     extrair_numero_processo,
+    identificar_orgao,
+    identificar_regime_legal,
+    identificar_tipo_processo,
+    extrair_ids_documento,
+    extrair_contratos,
+    extrair_aditivos,
+    extrair_medicoes,
     extrair_empenhos,
     extrair_notas_fiscais,
+    extrair_ordens_bancarias,
     extrair_valores,
-    extrair_datas,
     extrair_cnpjs,
+    extrair_cpfs,
+    extrair_datas,
     extrair_emails,
     extrair_telefones,
-    identificar_tipo_processo,
+    extrair_empresa,
     gerar_checklist,
     agora,
 )
-from ia_local import resumir_processo, sugerir_destino, gerar_minuta
+from orientador import diagnosticar_e_orientar
+from ia_local import resumir_processo
 
 
-# =====================================================
-# HEURÍSTICA LOCAL (sem IA) — roda sempre
-# =====================================================
+# ==============================================================================
+# ANÁLISE HEURÍSTICA LOCAL (DETERMINÍSTICA - OFFLINE E IMEDIATA)
+# ==============================================================================
 
-def _analise_local(texto: str, numero: str) -> dict:
-    """Extração determinística via regex. Nunca falha."""
+def extrair_dados_locais(texto: str, numero: Optional[str] = None) -> Dict[str, Any]:
+    """
+    Executa extração completa de todos os dados do processo via regex e heurística.
+    Rápido, 100% offline e à prova de falhas.
+    """
+    num_proc = numero or extrair_numero_processo(texto) or "SEM_NUMERO"
+    orgao = identificar_orgao(texto)
+    regime_info = identificar_regime_legal(texto)
+    tipo = identificar_tipo_processo(texto)
+
     return {
-        "numero": numero,
-        "tipo_processo": identificar_tipo_processo(texto),
+        "numero": num_proc,
+        "orgao": orgao,
+        "regime_legal": regime_info,
+        "tipo_processo": tipo,
+        "ids_documentos": extrair_ids_documento(texto),
+        "documentos_sei": [
+            {"id_documento": documento_id, "nome": "Documento citado no texto; tipo não classificado"}
+            for documento_id in extrair_ids_documento(texto)
+        ],
+        "contratos": extrair_contratos(texto),
+        "aditivos": extrair_aditivos(texto),
+        "medicoes": extrair_medicoes(texto),
         "empenhos": extrair_empenhos(texto),
         "notas_fiscais": extrair_notas_fiscais(texto),
+        "ordens_bancarias": extrair_ordens_bancarias(texto),
         "valores": extrair_valores(texto),
-        "datas": extrair_datas(texto),
+        "empresa": extrair_empresa(texto),
         "cnpjs": extrair_cnpjs(texto),
+        "cpfs": extrair_cpfs(texto),
+        "datas": extrair_datas(texto),
         "emails": extrair_emails(texto),
         "telefones": extrair_telefones(texto),
-        "checklist": gerar_checklist(identificar_tipo_processo(texto)),
+        "checklist": gerar_checklist(tipo, regime_info.get("regime", "Não identificado")),
     }
 
 
-# =====================================================
-# ANÁLISE PRINCIPAL
-# =====================================================
+# ==============================================================================
+# ANÁLISE PRINCIPAL INTEGRADA
+# ==============================================================================
 
 def analisar(
-    numero: str,
+    numero: Optional[str],
     texto: str,
     caminho_pdf: Optional[Path] = None,
     usar_ia: bool = True,
-) -> dict:
+    origem: str = "MANUAL",
+    documentos_sei: Optional[List[Dict[str, Any]]] = None,
+    escopo_leitura: Optional[Dict[str, Any]] = None,
+    permitir_ia_externa: bool = False,
+    processos_relacionados_confirmados: Optional[List[str]] = None,
+) -> Dict[str, Any]:
     """
-    Analisa um processo completo e salva no banco.
-
-    Retorna dict com tudo que foi extraído/gerado:
-      - local: {empenhos, notas_fiscais, valores, ...}
-      - ia: {resumo, tema, urgencia, ...}
-      - destino: {proxima_unidade, assinatura_necessaria}
-      - minuta: texto da minuta sugerida (se tipo exigir)
+    Analisa individualmente o processo SEI em tela ou recebido via PDF/Robô:
+      1. Extrai todos os dados estruturais e metadados legais
+      2. Executa IA se habilitada (ou heurística)
+      3. Gera opções acertadas de próximas ações e minuta pronta
+      4. Salva no banco de dados SQLite para consulta e histórico
     """
-    if not numero:
-        numero = extrair_numero_processo(texto) or "SEM_NUMERO"
+    texto_seguro = texto or ""
+    num_proc = numero or extrair_numero_processo(texto_seguro) or "SEM_NUMERO"
 
-    # ---------- 1. Análise local (rápida, offline) ----------
-    local = _analise_local(texto, numero)
-
-    # ---------- 2. Análise IA (se habilitada) ----------
-    ia = {}
-    destino = {}
-    if usar_ia and len(texto) > 200:
-        try:
-            ia = resumir_processo(texto)
-        except Exception as e:
-            ia = {"resumo": f"[IA indisponível: {e}]"}
-
-        try:
-            tramitacoes = []  # populado abaixo, se houver
-            destino = sugerir_destino(texto, tramitacoes)
-        except Exception:
-            destino = {
-                "proxima_unidade": "NÃO IDENTIFICADO",
-                "precisa_bloco": False,
-                "assinatura_necessaria": "NÃO IDENTIFICADO",
-            }
-    else:
-        ia = {
-            "resumo": "Processo curto ou IA desabilitada.",
-            "tema": local["tipo_processo"],
-            "tipo_processo": local["tipo_processo"],
-            "urgencia": "",
-            "pendencias": "",
-            "proximos_passos": "",
-            "erros_encontrados": "",
-            "resolvivel_no_setor": "",
-            "fora_do_setor": "",
-            "base_legal": "",
-            "riscos": "",
+    # 1. Extração Heurística Local
+    local = extrair_dados_locais(texto_seguro, num_proc)
+    if documentos_sei:
+        local["documentos_sei"] = documentos_sei
+        ids_documentos = {
+            str(doc.get("id_documento"))
+            for doc in documentos_sei
+            if doc.get("id_documento")
         }
+        ids_documentos.update(local.get("ids_documentos") or [])
+        local["ids_documentos"] = sorted(ids_documentos)
 
-    # ---------- 3. Minuta (só se IA gerou algo útil) ----------
-    minuta = ""
-    if usar_ia and ia.get("resumo") and not ia["resumo"].startswith("[IA indisponível"):
-        tipo_minuta = _detectar_tipo_minuta(texto, local["tipo_processo"])
-        if tipo_minuta:
-            try:
-                minuta = gerar_minuta(
-                    tipo=tipo_minuta,
-                    dados=local,
-                    contexto=texto[:3000],
-                )
-            except Exception:
-                minuta = ""
-
-    # ---------- 4. Persistência ----------
-    salvar_processo(
-        numero=numero,
-        texto=texto[:50000],  # limita armazenamento
-        resumo=ia.get("resumo", ""),
-        tema=ia.get("tema") or local["tipo_processo"],
+    # 1.1 Consolidação Inteligente com Processos Relacionados / Apensos
+    from processos_relacionados import consolidar_dados_com_relacionados
+    local = consolidar_dados_com_relacionados(
+        local,
+        texto_seguro,
+        processos_relacionados=processos_relacionados_confirmados,
     )
 
-    # Atualiza campos extras (urgencia, caminho_pdf, tipo_processo)
-    _atualizar_campos_processo(
-        numero=numero,
-        urgencia=ia.get("urgencia", ""),
-        tipo_processo=local["tipo_processo"],
+    # 2. Análise Semântica (IA Híbrida Ollama / Gemini)
+    ia_resultado = {}
+    if usar_ia and len(texto_seguro) > 150:
+        try:
+            ia_resultado = resumir_processo(
+                texto_seguro,
+                permitir_ia_externa=permitir_ia_externa,
+            )
+        except Exception as e:
+            ia_resultado = {
+                "resumo": f"[Diagnóstico gerado por regras locais - IA offline: {e}]",
+                "tema": f"Processo de {local['tipo_processo']}",
+                "urgencia": "MÉDIA",
+                "proximos_passos": "Dar andamento na instrução processual",
+            }
+    else:
+        ia_resultado = {
+            "resumo": f"Processo de {local['tipo_processo']} autuado na {local['orgao']}.",
+            "tema": f"Gestão de {local['tipo_processo']}",
+            "urgencia": "MÉDIA",
+            "proximos_passos": "Proceder com a conferência e despacho de tramitação",
+        }
+
+    # Mescla órgão e tipo refinados
+    orgao_final = local["orgao"]
+    tipo_final = local["tipo_processo"]
+    urgencia_final = (ia_resultado.get("urgencia") or "MÉDIA").upper()
+
+    # Prepara payload consolidado para o orientador
+    dados_para_orientador = {
+        "numero": num_proc,
+        "orgao": orgao_final,
+        "regime_legal": local["regime_legal"],
+        "tipo_processo": tipo_final,
+        "urgencia": urgencia_final,
+        "ids_documentos": local["ids_documentos"],
+        "documentos_sei": local.get("documentos_sei", []),
+        "contratos": local["contratos"],
+        "medicoes": local["medicoes"],
+        "empenhos": local["empenhos"],
+        "notas_fiscais": local["notas_fiscais"],
+        "valores": local["valores"],
+        "empresa": local.get("empresa"),
+        "cnpjs": local["cnpjs"],
+        "processos_relacionados": local.get("processos_relacionados", []),
+        "documentos_em_processos_relacionados": local.get("documentos_em_processos_relacionados", []),
+        "tema": ia_resultado.get("tema") or local["tipo_processo"],
+    }
+
+    # 3. Orientação de Próximas Ações e Geração de Minuta Acertada
+    orientacao = diagnosticar_e_orientar(dados_para_orientador)
+
+    # 4. Persistência no Banco SQLite
+    if usar_ia and len(texto_seguro) > 150:
+        resumo_ia = str(ia_resultado.get("resumo", ""))
+        modelo_ia_desc = (
+            "Heurística local — IA indisponível"
+            if resumo_ia.startswith("[IA indisponível:")
+            else "IA assistiva (provedor conforme configuração)"
+        )
+    else:
+        modelo_ia_desc = "Heurística local"
+
+    salvar_processo_completo(
+        numero=num_proc,
+        texto=texto_seguro,
+        resumo=ia_resultado.get("resumo", orientacao["diagnostico"]),
+        tema=ia_resultado.get("tema") or tipo_final,
+        orgao=orgao_final,
+        regime_legal=local["regime_legal"]["regime"],
+        tipo_processo=tipo_final,
+        urgencia=urgencia_final,
         caminho_pdf=str(caminho_pdf) if caminho_pdf else "",
+        ids_documentos=", ".join(local["ids_documentos"]),
+        contratos=", ".join(local["contratos"]),
+        empenhos=", ".join(local["empenhos"]),
+        notas_fiscais=", ".join(local["notas_fiscais"]),
+        valores=", ".join(local["valores"]),
+        origem=origem,
     )
 
     salvar_analise(
-        numero_processo=numero,
-        resumo=ia.get("resumo", ""),
-        proximos_passos=ia.get("proximos_passos", ""),
-        erros_encontrados=ia.get("erros_encontrados", ""),
-        resolvivel_no_setor=ia.get("resolvivel_no_setor", ""),
-        fora_do_setor=ia.get("fora_do_setor", ""),
-        destino_sugerido=destino.get("proxima_unidade", ""),
-        assinatura_necessaria=destino.get("assinatura_necessaria", ""),
-        minuta_gerada=minuta,
-        modelo_ia=_modelo_usado(),
+        numero_processo=num_proc,
+        resumo=ia_resultado.get("resumo", orientacao["diagnostico"]),
+        proximos_passos=orientacao["acao_recomendada"]["descricao"],
+        erros_encontrados=ia_resultado.get("pendencias", ""),
+        destino_sugerido=orientacao["unidade_destino"],
+        tipo_documento_sei=orientacao["tipo_documento_sei"],
+        assinatura_necessaria="Fiscal / Responsável",
+        minuta_gerada=orientacao["minuta_padrao"],
+        modelo_minuta_id=orientacao["acao_recomendada"]["modelo_id"],
+        modelo_ia=modelo_ia_desc,
+        orgao=orgao_final,
+        regime_legal=local["regime_legal"]["regime"],
+        tipo_processo=tipo_final,
     )
 
-    marcar_analisado(numero)
+    # Registra tramitação inicial se informada
+    salvar_tramitacao(
+        numero_processo=num_proc,
+        unidade=orientacao["unidade_destino"],
+        tipo=orientacao["tipo_documento_sei"],
+    )
+
+    # Registra histórico de medição e pagamento se aplicável
+    if local.get("medicoes"):
+        import re
+        from banco import salvar_medicao_completa
+        from medicoes import pagamento_concluido
+        medicoes_detectadas = local.get("medicoes", [])
+        pagamento_confirmado = (
+            pagamento_concluido(texto_seguro) if len(medicoes_detectadas) == 1 else False
+        )
+        for medicao in medicoes_detectadas:
+            digitos = re.findall(r"\d+", str(medicao))
+            if not digitos:
+                continue
+            uma_medicao = len(medicoes_detectadas) == 1
+            salvar_medicao_completa(
+                numero_processo=num_proc,
+                contrato=(local["contratos"][0] if uma_medicao and local["contratos"] else ""),
+                numero_medicao=int(digitos[0]),
+                data_medicao=(local["datas"][0] if uma_medicao and local["datas"] else ""),
+                valor_medicao=(local["valores"][0] if uma_medicao and local["valores"] else ""),
+                empresa=(local.get("empresa") or "") if uma_medicao else "",
+                cnpj=(local["cnpjs"][0] if uma_medicao and local["cnpjs"] else ""),
+                nota_fiscal=(local["notas_fiscais"][0] if uma_medicao and local["notas_fiscais"] else ""),
+                empenho=(local["empenhos"][0] if uma_medicao and local["empenhos"] else ""),
+                ordem_bancaria=(local["ordens_bancarias"][0] if uma_medicao and local["ordens_bancarias"] else ""),
+                status_pagamento=(
+                    "PAGO" if pagamento_confirmado
+                    else "AGUARDANDO CONFERÊNCIA" if uma_medicao
+                    else "NÃO ASSOCIADO AUTOMATICAMENTE"
+                ),
+                documentos_sei=json.dumps(
+                    local.get("documentos_sei", []),
+                    ensure_ascii=False,
+                ),
+            )
 
     return {
-        "numero": numero,
+        "numero": num_proc,
         "local": local,
-        "ia": ia,
-        "destino": destino,
-        "minuta": minuta,
+        "ia": ia_resultado,
+        "orientacao": orientacao,
+        "minuta_gerada": orientacao["minuta_padrao"],
+        "unidade_destino": orientacao["unidade_destino"],
+        "tipo_documento_sei": orientacao["tipo_documento_sei"],
+        "escopo_leitura": escopo_leitura or {
+            "sem_falhas_detectadas": False,
+            "observacao": "Escopo limitado ao texto fornecido; a completude da árvore e dos processos relacionados não foi verificada.",
+        },
     }
-
-
-# =====================================================
-# AUXILIARES INTERNOS
-# =====================================================
-
-def _detectar_tipo_minuta(texto: str, tipo_processo: str) -> str:
-    t = (texto or "").lower()
-    if "parecer" in t:
-        return "parecer"
-    if "despacho" in t:
-        return "despacho"
-    if "termo de referência" in t or "termo de referencia" in t:
-        return "tr"
-    if "ofício" in t or "oficio" in t:
-        return "oficio"
-    return ""
-
-
-def _modelo_usado() -> str:
-    try:
-        from ia_local import ollama_disponivel, OLLAMA_MODEL
-        if ollama_disponivel():
-            return f"ollama:{OLLAMA_MODEL}"
-        return "gemini"
-    except Exception:
-        return "desconhecido"
-
-
-def _atualizar_campos_processo(
-    numero: str,
-    urgencia: str,
-    tipo_processo: str,
-    caminho_pdf: str,
-):
-    """Upsert parcial — não sobrescreve campos já preenchidos."""
-    from banco import conectar
-    conn = conectar()
-    cur = conn.cursor()
-    cur.execute(
-        """
-        UPDATE processos
-        SET urgencia     = COALESCE(NULLIF(?, ''), urgencia),
-            tipo_processo = COALESCE(NULLIF(?, ''), tipo_processo),
-            caminho_pdf   = COALESCE(NULLIF(?, ''), caminho_pdf)
-        WHERE numero = ?
-        """,
-        (urgencia, tipo_processo, caminho_pdf, numero),
-    )
-    conn.commit()
-    conn.close()
