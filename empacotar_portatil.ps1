@@ -12,7 +12,8 @@ $requiredFiles = @(
     "requirements.txt",
     "iniciar_app.bat",
     "start_robo.bat",
-    ".env.example"
+    ".env.example",
+    ".streamlit\config.toml"
 )
 
 try {
@@ -23,7 +24,10 @@ try {
         if (-not (Test-Path -LiteralPath $sourceFile -PathType Leaf)) {
             throw "Arquivo obrigatorio nao encontrado: $file"
         }
-        Copy-Item -LiteralPath $sourceFile -Destination $packageRoot
+        $destinationFile = Join-Path $packageRoot $file
+        $destinationDirectory = Split-Path -Parent $destinationFile
+        New-Item -ItemType Directory -Path $destinationDirectory -Force | Out-Null
+        Copy-Item -LiteralPath $sourceFile -Destination $destinationFile
     }
 
     $pythonFiles = Get-ChildItem -LiteralPath $sourceRoot -File -Filter "*.py" |
@@ -48,8 +52,11 @@ try {
     try {
         $forbiddenEntries = @(
             $archive.Entries | Where-Object {
-                $_.FullName -match '(^|/)(dados|pdfs_processos|templates|\.streamlit|\.env)(/|$)' -or
-                $_.FullName -match '\.(db|sqlite3?|pdf|docx)$'
+                $entryName = $_.FullName.Replace('\', '/')
+                $entryName -match '(^|/)(dados|pdfs_processos|templates)(/|$)' -or
+                $entryName -match '(^|/)\.streamlit/(secrets\.toml|\.env)$' -or
+                $entryName -match '(^|/)\.env$' -or
+                $entryName -match '\.(db|sqlite3?|pdf|docx)$'
             }
         )
         if ($forbiddenEntries.Count -gt 0) {
@@ -61,7 +68,7 @@ try {
     }
 
     Write-Host "Pacote portatil criado: $archivePath"
-    Write-Host "Nao foram incluidos banco de dados, PDFs, modelos ou arquivos .env."
+    Write-Host "Tema visual incluido; banco de dados, PDFs, modelos e segredos foram excluidos."
 }
 catch {
     if (Test-Path -LiteralPath $archivePath -PathType Leaf) {

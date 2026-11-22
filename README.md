@@ -7,6 +7,10 @@ que utilizam o SEI-RN.
 
 ## Recursos
 
+- Central inicial com busca e cards interativos para abrir cada área, incluindo
+  um card com o logo SEI-RN que abre o portal oficial em nova guia. O verso dos
+  cards resume os recursos disponíveis. Tema escuro azul-petróleo com acentos
+  ciano/violeta e contraste ajustado para leitura prolongada.
 - Análise de texto colado, PDFs e processos consultados pelo robô Selenium.
 - Área “Atribuídos a mim” com leitura sob demanda, resumos e sugestões de
   solução da IA, referências de contratos/medições/pagamentos e rascunhos de
@@ -25,6 +29,10 @@ que utilizam o SEI-RN.
 - Modelos editáveis para copiar no editor SEI ou exportar como `.txt` e `.docx`.
   Dados ausentes e identificadores sem fonte/título confirmado permanecem
   sinalizados para conferência.
+- Catálogo pesquisável dos tipos documentais transcritos das capturas do
+  SEI-RN. Para tipos sem modelo pronto, o painel prepara somente uma estrutura
+  genérica identificada como rascunho não oficial; tipos “Externo” e de teste
+  recebem orientação específica e não geram minuta.
 - Quando houver tipo documental nativo, use o modelo como apoio e crie/assine o
   documento no editor SEI; o arquivo exportado é rascunho, não substituto para
   um documento interno.
@@ -49,16 +57,42 @@ que utilizam o SEI-RN.
 
 ## Executar no Windows
 
-Use `iniciar_app.bat`. O script inicia o Streamlit minimizado e abre o painel
-e o SEI-RN no navegador padrão. Ele reutiliza um painel saudável ou seleciona
-uma porta local disponível entre 8501 e 8510. A janela minimizada do servidor
-permanece ativa em segundo plano.
+Para iniciar com duplo clique, use `iniciar_app.bat`. O script cria o ambiente
+virtual local se necessário, verifica as dependências do app e instala as que
+faltam na primeira execução. É necessário ter Python 3 instalado e internet
+para baixar dependências. Depois, inicia o painel e abre o SEI-RN no navegador
+padrão; um painel saudável é reutilizado ou uma porta local entre 8501 e 8510
+é selecionada.
 
-Para executar pelo terminal:
+### Usar a pasta em outro computador
+
+Copie a pasta do projeto completa, mas não copie a `.venv`: ela é específica do
+computador e será criada pelo launcher. No computador de destino, instale
+Python 3, conecte-se à internet na primeira execução e abra `iniciar_app.bat`.
+O login do SEI é feito separadamente no portal oficial.
+
+Para criar um ZIP copiável sem ambiente virtual, banco de dados, documentos
+locais ou segredos, execute `.\empacotar_portatil.ps1`. O arquivo será criado em
+`dist/`; na primeira execução no outro PC, o launcher baixará as dependências.
+
+Não distribua `.streamlit/secrets.toml`, arquivos `.env`, o banco em `dados/`
+ou documentos locais. Esses arquivos podem conter credenciais ou dados de
+processos; transfira dados necessários separadamente e com proteção adequada.
+
+### Executar diretamente pelo Streamlit
+
+Também é possível iniciar sem o duplo clique. No terminal do VS Code/PowerShell,
+na pasta do projeto:
 
 ```powershell
 .\.venv\Scripts\Activate.ps1
 streamlit run app.py
+```
+
+Ou sem ativar o ambiente:
+
+```powershell
+.\.venv\Scripts\python.exe -m streamlit run app.py
 ```
 
 O SEI-RN requer login próprio. O painel não armazena nem substitui as

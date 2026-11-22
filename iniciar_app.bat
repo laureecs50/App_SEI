@@ -17,24 +17,42 @@ if exist "python_portatil\python\python.exe" set "PYTHON_EXE=python_portatil\pyt
 if defined PYTHON_EXE goto python_found
 
 :: 2. Se nao houver Python portatil, usa ou cria a .venv local
-if not exist ".venv\Scripts\python.exe" python -m venv .venv
-if exist ".venv\Scripts\python.exe" goto python_found
+if not defined PYTHON_EXE if exist ".venv\Scripts\python.exe" set "PYTHON_EXE=.venv\Scripts\python.exe"
+if not defined PYTHON_EXE (
+    where python > nul 2>&1
+    if not errorlevel 1 (
+        python -m venv .venv
+        if exist ".venv\Scripts\python.exe" set "PYTHON_EXE=.venv\Scripts\python.exe"
+    )
+)
+if not defined PYTHON_EXE (
+    where py > nul 2>&1
+    if not errorlevel 1 (
+        py -3 -m venv .venv
+        if exist ".venv\Scripts\python.exe" set "PYTHON_EXE=.venv\Scripts\python.exe"
+    )
+)
+if defined PYTHON_EXE goto python_found
 echo [ERRO] Nao foi possivel criar o ambiente virtual.
+echo Instale Python 3 ou use a pasta python_portatil ao lado do projeto.
 exit /b 1
 
 :python_found
-if not defined PYTHON_EXE set "PYTHON_EXE=.venv\Scripts\python.exe"
 echo [OK] Python selecionado: %PYTHON_EXE%
 
 :: 4. Verifica dependencias essenciais
-"%PYTHON_EXE%" -c "import streamlit" 2>nul
+"%PYTHON_EXE%" -c "import importlib.util,sys; m=('streamlit','selenium','webdriver_manager','pypdf','docx','dotenv','requests','httpx','PIL','pandas','ollama','pytesseract','cv2','openpyxl','dateutil','loguru'); sys.exit(0 if all(importlib.util.find_spec(x) for x in m) else 1)" 2>nul
 if not errorlevel 1 goto dependencias_prontas
 echo.
 echo [INFO] Instalando bibliotecas do requirements.txt (aguarde)...
-"%PYTHON_EXE%" -m pip install --upgrade pip
+"%PYTHON_EXE%" -m pip install --disable-pip-version-check -r requirements.txt
 if errorlevel 1 exit /b 1
-"%PYTHON_EXE%" -m pip install -r requirements.txt
-if errorlevel 1 exit /b 1
+"%PYTHON_EXE%" -c "import importlib.util,sys; m=('streamlit','selenium','webdriver_manager','pypdf','docx','dotenv','requests','httpx','PIL','pandas','ollama','pytesseract','cv2','openpyxl','dateutil','loguru'); sys.exit(0 if all(importlib.util.find_spec(x) for x in m) else 1)" 2>nul
+if errorlevel 1 (
+    echo [ERRO] A instalacao terminou, mas ainda faltam dependencias.
+    echo Verifique a janela do terminal e sua conexao com a internet.
+    exit /b 1
+)
 
 :dependencias_prontas
 

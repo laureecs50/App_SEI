@@ -2,6 +2,7 @@
 # Painel de Gestão e Análise de Processos SEI-RN (SEAD-RN e SESAP-RN)
 # Interface moderna, ágil, profissional e intuitiva
 
+import base64
 import os
 import sys
 import subprocess
@@ -41,11 +42,17 @@ from banco import (
 )
 from analisador_sei import analisar, extrair_dados_locais
 from orientador import diagnosticar_e_orientar, calcular_alerta_visual
-from modelos_sei import CATALOGO_MODELOS, gerar_minuta_customizada, listar_catalogo
+from modelos_sei import (
+    CATALOGO_MODELOS,
+    TIPOS_DOCUMENTAIS_SEI,
+    gerar_minuta_customizada,
+    gerar_rascunho_tipo_documento_sei,
+    listar_catalogo,
+)
 from preenchedor_docx import gerar_docx_minuta
 from utils import extrair_numero_processo, formatar_data_br, hoje_br
 from ia_local import chamar_gemini, consultar_ia, ollama_disponivel, get_gemini_key, OLLAMA_MODEL
-from robo_sei import get_robo
+from robo_sei import URL_SEI, get_robo
 from medicoes import analisar_medicao
 from workflow_engine import (
     DOCUMENTOS_SEI_REFERENCIA,
@@ -62,10 +69,14 @@ from workflow_engine import (
 BASE_DIR = Path(__file__).resolve().parent
 PASTA_PDF = BASE_DIR / "pdfs_processos"
 PASTA_PDF.mkdir(parents=True, exist_ok=True)
+LOGO_SEI_DATA_URI = (
+    "data:image/png;base64,"
+    + base64.b64encode((BASE_DIR / "Imagens" / "logo_sei.png.png").read_bytes()).decode("ascii")
+)
 
 st.set_page_config(
-    page_title="COADI-SPI-GAEB · Patrimônio e Infraestrutura | SESAP-RN",
-    page_icon="⚖️",
+    page_title="Central de operações SEI · COADI-SPI-GAEB",
+    page_icon=":material/hub:",
     layout="wide",
     initial_sidebar_state="expanded",
 )
@@ -75,127 +86,506 @@ inicializar()
 
 
 # ==============================================================================
-# ESTILOS CSS PROFISSIONAIS E MODERNOS
+# VISUAL CYBER-FIBRA
 # ==============================================================================
 
 st.markdown("""
 <style>
-    /* Cores Institucionais e Tipografia */
     :root {
-        --azul-marinho: #0f2b48;
-        --azul-primario: #1d4ed8;
-        --azul-hover: #1e40af;
-        --azul-gelo: #f1f5f9;
-        --fundo-cinza: #f8fafc;
-        --borda-suave: #e2e8f0;
-        --texto-escuro: #1e293b;
-        --texto-mutado: #64748b;
+        --cyber-bg: #07111f;
+        --cyber-panel: rgba(12, 29, 47, 0.88);
+        --cyber-panel-strong: #0d1c2e;
+        --cyber-line: rgba(72, 231, 245, 0.2);
+        --cyber-cyan: #48e7f5;
+        --cyber-violet: #9b8cff;
+        --cyber-mint: #61e6b2;
+        --cyber-text: #e8f3ff;
+        --cyber-muted: #9db2c8;
     }
 
     .stApp {
-        background-color: #f8fafc;
-        color: #1e293b;
-        font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, Helvetica, Arial, sans-serif;
+        color: var(--cyber-text);
+        background:
+            radial-gradient(ellipse at 82% 4%, rgba(86, 73, 176, 0.15), transparent 34rem),
+            radial-gradient(ellipse at 8% 18%, rgba(23, 167, 193, 0.11), transparent 30rem),
+            linear-gradient(145deg, #07111f 0%, #091625 52%, #081321 100%);
     }
 
-    /* Cabeçalho do App */
-    .top-header {
-        background: linear-gradient(135deg, #0f2b48 0%, #1e3a8a 100%);
-        color: white;
-        padding: 22px 28px;
-        border-radius: 12px;
-        margin-bottom: 24px;
-        box-shadow: 0 4px 12px rgba(15, 43, 72, 0.12);
-        display: flex;
-        justify-content: space-between;
-        align-items: center;
+    [data-testid="stHeader"] {
+        background: rgba(7, 17, 31, 0.66);
+        border-bottom: 1px solid rgba(123, 194, 225, 0.08);
     }
-    .top-header h1 {
-        color: #ffffff;
-        font-size: 24px;
+
+    [data-testid="stSidebar"] {
+        background:
+            radial-gradient(ellipse at 20% 0%, rgba(72, 231, 245, 0.1), transparent 24rem),
+            linear-gradient(180deg, #091624 0%, #0a1726 100%);
+        border-right: 1px solid var(--cyber-line);
+    }
+
+    [data-testid="stSidebar"] [data-testid="stMarkdownContainer"] p {
+        color: #c7d7e8;
+    }
+
+    .sidebar-brand {
+        padding: 1.15rem 0 1.35rem;
+        margin-bottom: 1rem;
+        border-bottom: 1px solid rgba(72, 231, 245, 0.18);
+    }
+
+    .sidebar-brand-kicker {
+        color: #6feaf2;
+        font-size: 0.67rem;
         font-weight: 800;
+        letter-spacing: 0.17em;
+    }
+
+    .sidebar-brand-name {
+        margin-top: 0.45rem;
+        color: #eef7ff;
+        font-size: 1.12rem;
+        font-weight: 800;
+        letter-spacing: 0.04em;
+    }
+
+    .sidebar-brand-subtitle {
+        margin-top: 0.35rem;
+        color: #94abc1;
+        font-size: 0.76rem;
+        line-height: 1.5;
+    }
+
+    [data-testid="stSidebar"] [role="radiogroup"] label {
+        padding: 0.48rem 0.65rem;
+        border-radius: 10px;
+        transition: background-color 140ms ease, color 140ms ease;
+    }
+
+    [data-testid="stSidebar"] [role="radiogroup"] label:hover {
+        background: rgba(72, 231, 245, 0.08);
+    }
+
+    [data-testid="stSidebar"] [role="radiogroup"] label:has(input:checked) {
+        border: 1px solid rgba(72, 231, 245, 0.25);
+        background: linear-gradient(90deg, rgba(72, 231, 245, 0.13), rgba(155, 140, 255, 0.07));
+        color: #f0fbff;
+    }
+
+    .main .block-container {
+        padding-top: 2.2rem;
+        padding-bottom: 3rem;
+        max-width: 1500px;
+    }
+
+    h1, h2, h3 {
+        color: #f3f8ff;
+        letter-spacing: -0.025em;
+    }
+
+    h1 {
+        font-weight: 750;
+    }
+
+    p, label, [data-testid="stMarkdownContainer"] {
+        color: #d6e3f0;
+    }
+
+    [data-testid="stCaptionContainer"], small {
+        color: var(--cyber-muted);
+    }
+
+    .top-header {
+        position: relative;
+        overflow: hidden;
+        padding: 2rem 2.2rem;
+        margin: 0 0 1.6rem;
+        border: 1px solid rgba(72, 231, 245, 0.2);
+        border-radius: 24px;
+        background:
+            radial-gradient(ellipse at 90% 15%, rgba(155, 140, 255, 0.18), transparent 28rem),
+            linear-gradient(118deg, rgba(12, 36, 57, 0.96), rgba(11, 24, 43, 0.92));
+        box-shadow: 0 18px 54px rgba(0, 0, 0, 0.22), inset 0 1px rgba(255, 255, 255, 0.04);
+    }
+
+    .top-header::after {
+        position: absolute;
+        right: 7%;
+        bottom: 0;
+        width: 42%;
+        height: 1px;
+        background: linear-gradient(90deg, transparent, var(--cyber-cyan), var(--cyber-violet), transparent);
+        content: "";
+        opacity: 0.9;
+    }
+
+    .top-header h1 {
         margin: 0;
-        padding: 0;
-        letter-spacing: -0.5px;
+        color: #f3f8ff;
+        font-size: clamp(1.45rem, 3vw, 2rem);
+        font-weight: 760;
+        letter-spacing: -0.04em;
     }
+
     .top-header p {
-        color: #cbd5e1;
-        font-size: 13px;
-        margin: 4px 0 0 0;
+        margin: 0.55rem 0 0;
+        color: #a9bfd4;
+        font-size: 0.98rem;
     }
 
-    /* Cards Informativos */
+    .gov-card, .action-card {
+        border: 1px solid rgba(123, 194, 225, 0.18);
+        border-radius: 18px;
+        background: linear-gradient(145deg, rgba(15, 36, 57, 0.94), rgba(10, 25, 41, 0.94));
+        box-shadow: 0 12px 34px rgba(0, 0, 0, 0.17);
+        transition: border-color 180ms ease, box-shadow 180ms ease, transform 180ms ease;
+    }
+
     .gov-card {
-        background-color: #ffffff;
-        border: 1px solid #e2e8f0;
-        border-radius: 10px;
-        padding: 18px 22px;
-        margin-bottom: 16px;
-        box-shadow: 0 2px 6px rgba(0,0,0,0.03);
-    }
-    .gov-card:hover {
-        border-color: #cbd5e1;
+        padding: 1.25rem 1.4rem;
+        margin-bottom: 1rem;
     }
 
-    /* Badges */
-    .badge-regime {
-        display: inline-block;
-        padding: 4px 10px;
-        font-size: 11.5px;
-        font-weight: 700;
-        border-radius: 6px;
-        background-color: #dbeafe;
-        color: #1e40af;
-        border: 1px solid #bfdbfe;
-        margin-right: 6px;
-    }
-    .badge-orgao {
-        display: inline-block;
-        padding: 4px 10px;
-        font-size: 11.5px;
-        font-weight: 700;
-        border-radius: 6px;
-        background-color: #f1f5f9;
-        color: #334155;
-        border: 1px solid #cbd5e1;
-        margin-right: 6px;
-    }
-    .badge-alerta {
-        display: inline-block;
-        padding: 4px 10px;
-        font-size: 11.5px;
-        font-weight: 700;
-        border-radius: 6px;
+    .gov-card:hover, .action-card:hover {
+        border-color: rgba(72, 231, 245, 0.48);
+        box-shadow: 0 14px 38px rgba(20, 167, 193, 0.1);
+        transform: translateY(-2px);
     }
 
-    /* Card de Ação Sugerida */
     .action-card {
-        border: 1.5px solid #e2e8f0;
-        border-radius: 10px;
-        padding: 16px;
-        background: #ffffff;
-        margin-bottom: 12px;
-        transition: all 0.2s ease;
+        padding: 1rem;
+        margin-bottom: 0.8rem;
     }
+
     .action-card-selected {
-        border: 2px solid #1d4ed8;
-        background: #eff6ff;
+        border-color: var(--cyber-cyan);
+        background: linear-gradient(145deg, rgba(19, 53, 71, 0.96), rgba(19, 34, 58, 0.96));
+        box-shadow: 0 0 0 1px rgba(72, 231, 245, 0.16), 0 0 28px rgba(72, 231, 245, 0.1);
     }
 
-    /* Caixa de Destino e Tramitação */
+    .badge-regime, .badge-orgao, .badge-alerta {
+        display: inline-block;
+        padding: 0.35rem 0.65rem;
+        margin-right: 0.35rem;
+        border: 1px solid rgba(72, 231, 245, 0.24);
+        border-radius: 999px;
+        background: rgba(72, 231, 245, 0.08);
+        color: #baf7fb;
+        font-size: 0.78rem;
+        font-weight: 700;
+    }
+
+    .badge-orgao {
+        border-color: rgba(155, 140, 255, 0.3);
+        background: rgba(155, 140, 255, 0.1);
+        color: #d5ccff;
+    }
+
     .box-tramitacao {
-        background-color: #f8fafc;
-        border-left: 5px solid #1d4ed8;
-        border-radius: 6px;
-        padding: 14px 18px;
-        margin: 12px 0;
+        padding: 1.1rem 1.25rem;
+        margin: 1rem 0;
+        border: 1px solid rgba(72, 231, 245, 0.18);
+        border-left: 3px solid var(--cyber-cyan);
+        border-radius: 0 16px 16px 0;
+        background: linear-gradient(110deg, rgba(15, 40, 59, 0.92), rgba(12, 27, 44, 0.76));
     }
 
-    /* Botões */
-    div.stButton > button:first-child {
-        border-radius: 8px;
-        font-weight: 600;
-        transition: all 0.2s;
+    div.stButton > button:first-child,
+    div.stFormSubmitButton > button:first-child,
+    div.stDownloadButton > button:first-child {
+        width: 100%;
+        min-height: 3.25rem;
+        padding: 0.72rem 1rem;
+        border: 1px solid rgba(111, 190, 218, 0.28);
+        border-radius: 13px;
+        background: linear-gradient(135deg, #102940, #12223a);
+        color: #e8f6ff;
+        font-size: 0.98rem;
+        font-weight: 700;
+        box-shadow: 0 8px 22px rgba(0, 0, 0, 0.16);
+        transition: border-color 160ms ease, box-shadow 160ms ease, transform 160ms ease;
+    }
+
+    div.stLinkButton > a:first-child {
+        display: flex;
+        width: 100%;
+        min-height: 3.25rem;
+        align-items: center;
+        justify-content: center;
+        padding: 0.72rem 1rem;
+        border: 1px solid rgba(72, 231, 245, 0.68);
+        border-radius: 13px;
+        background: linear-gradient(115deg, #12a9bd, #537de8 100%);
+        color: #06121e;
+        font-size: 0.98rem;
+        font-weight: 700;
+        text-decoration: none;
+        box-shadow: 0 8px 26px rgba(38, 199, 222, 0.2);
+        transition: border-color 160ms ease, box-shadow 160ms ease, transform 160ms ease;
+    }
+
+    div.stLinkButton > a:hover {
+        border-color: #9af4fa;
+        box-shadow: 0 0 22px rgba(72, 231, 245, 0.2);
+        color: #06121e;
+        transform: translateY(-1px);
+    }
+
+    div.stButton > button:hover,
+    div.stFormSubmitButton > button:hover,
+    div.stDownloadButton > button:hover {
+        border-color: rgba(72, 231, 245, 0.72);
+        box-shadow: 0 0 22px rgba(72, 231, 245, 0.14);
+        transform: translateY(-1px);
+    }
+
+    div.stButton > button[kind="primary"],
+    div.stFormSubmitButton > button[kind="primary"] {
+        border-color: rgba(72, 231, 245, 0.68);
+        background: linear-gradient(115deg, #12a9bd, #537de8 100%);
+        color: #06121e;
+        box-shadow: 0 8px 26px rgba(38, 199, 222, 0.2);
+    }
+
+    [data-baseweb="input"], [data-baseweb="select"] > div,
+    [data-testid="stTextArea"] textarea, [data-testid="stDateInput"] input {
+        border-color: rgba(123, 194, 225, 0.24) !important;
+        background-color: rgba(8, 22, 36, 0.9) !important;
+        color: var(--cyber-text) !important;
+    }
+
+    [data-testid="stExpander"], [data-testid="stDataFrame"],
+    [data-testid="stTable"], [data-testid="stFileUploaderDropzone"] {
+        border-color: rgba(123, 194, 225, 0.2) !important;
+        border-radius: 16px !important;
+        background-color: rgba(11, 27, 44, 0.76);
+    }
+
+    [data-testid="stAlert"] {
+        border: 1px solid rgba(123, 194, 225, 0.18);
+        border-radius: 14px;
+        background-color: rgba(13, 31, 49, 0.92);
+    }
+
+    .home-hero {
+        position: relative;
+        overflow: hidden;
+        padding: clamp(1.5rem, 4vw, 3rem);
+        margin-bottom: 1.4rem;
+        border: 1px solid rgba(72, 231, 245, 0.22);
+        border-radius: 28px;
+        background:
+            radial-gradient(ellipse at 82% 35%, rgba(155, 140, 255, 0.2), transparent 22rem),
+            radial-gradient(ellipse at 98% 90%, rgba(72, 231, 245, 0.12), transparent 26rem),
+            linear-gradient(120deg, #0c2438 0%, #10213b 56%, #111b35 100%);
+        box-shadow: 0 22px 65px rgba(0, 0, 0, 0.24);
+    }
+
+    .home-hero::before {
+        position: absolute;
+        top: 0;
+        right: 8%;
+        width: 44%;
+        height: 2px;
+        background: linear-gradient(90deg, transparent, #48e7f5, #9b8cff, transparent);
+        content: "";
+        box-shadow: 0 0 18px rgba(72, 231, 245, 0.62);
+    }
+
+    .home-eyebrow, .home-card-kicker {
+        color: #71edf4;
+        font-size: 0.75rem;
+        font-weight: 800;
+        letter-spacing: 0.16em;
+        text-transform: uppercase;
+    }
+
+    .home-hero h1 {
+        margin: 0.7rem 0 0.5rem;
+        color: #f5f9ff;
+        font-size: clamp(2rem, 4.5vw, 3.3rem);
+        font-weight: 780;
+        letter-spacing: -0.055em;
+        line-height: 1.06;
+    }
+
+    .home-hero p {
+        max-width: 46rem;
+        margin: 0;
+        color: #b6c9da;
+        font-size: 1.02rem;
+        line-height: 1.7;
+    }
+
+    .home-card {
+        min-height: 226px;
+        padding: 1.35rem;
+        border: 1px solid rgba(123, 194, 225, 0.19);
+        border-radius: 20px;
+        background:
+            radial-gradient(ellipse at 100% 0%, rgba(72, 231, 245, 0.1), transparent 14rem),
+            linear-gradient(150deg, rgba(15, 37, 58, 0.98), rgba(10, 24, 41, 0.98));
+        box-shadow: 0 14px 32px rgba(0, 0, 0, 0.18);
+        color: #eaf5ff;
+    }
+
+    .flip-card {
+        position: relative;
+        display: block;
+        height: 292px;
+        margin-bottom: 0.7rem;
+        perspective: 1100px;
+        outline: none;
+        cursor: pointer;
+    }
+
+    .flip-card-toggle {
+        position: absolute;
+        width: 1px;
+        height: 1px;
+        overflow: hidden;
+        clip-path: inset(50%);
+        white-space: nowrap;
+    }
+
+    .flip-card-inner {
+        position: relative;
+        width: 100%;
+        height: 100%;
+        transition: transform 620ms cubic-bezier(0.2, 0.75, 0.25, 1);
+        transform-style: preserve-3d;
+    }
+
+    .flip-card:hover .flip-card-inner,
+    .flip-card-toggle:checked + .flip-card-inner {
+        transform: rotateY(180deg);
+    }
+
+    .flip-card-toggle:focus-visible + .flip-card-inner {
+        outline: 2px solid var(--cyber-cyan);
+        outline-offset: 4px;
+        border-radius: 20px;
+    }
+
+    .flip-card-front, .flip-card-back {
+        position: absolute;
+        inset: 0;
+        display: flex;
+        flex-direction: column;
+        justify-content: space-between;
+        padding: 1.3rem;
+        overflow: hidden;
+        border: 1px solid rgba(123, 194, 225, 0.2);
+        border-radius: 20px;
+        background:
+            radial-gradient(ellipse at 100% 0%, rgba(72, 231, 245, 0.12), transparent 14rem),
+            linear-gradient(150deg, rgba(15, 37, 58, 0.99), rgba(10, 24, 41, 0.99));
+        box-shadow: 0 14px 32px rgba(0, 0, 0, 0.18);
+        backface-visibility: hidden;
+        -webkit-backface-visibility: hidden;
+    }
+
+    .flip-card-front::after, .flip-card-back::after {
+        position: absolute;
+        right: -3rem;
+        bottom: -5.2rem;
+        width: 11rem;
+        height: 11rem;
+        border: 1px solid rgba(72, 231, 245, 0.13);
+        border-radius: 50%;
+        box-shadow: 0 0 0 18px rgba(72, 231, 245, 0.025), 0 0 0 38px rgba(155, 140, 255, 0.025);
+        content: "";
+        pointer-events: none;
+    }
+
+    .flip-card-back {
+        border-color: rgba(155, 140, 255, 0.42);
+        background:
+            radial-gradient(ellipse at 5% 100%, rgba(155, 140, 255, 0.16), transparent 15rem),
+            linear-gradient(145deg, #12223b, #0e263a);
+        transform: rotateY(180deg);
+    }
+
+    .home-card-icon {
+        display: inline-flex;
+        width: 2.7rem;
+        height: 2.7rem;
+        align-items: center;
+        justify-content: center;
+        border: 1px solid rgba(72, 231, 245, 0.27);
+        border-radius: 13px;
+        background: rgba(72, 231, 245, 0.08);
+        color: #8df2f7;
+        font-size: 1.35rem;
+    }
+
+    .home-card-logo {
+        display: inline-flex;
+        width: 4.1rem;
+        height: 2.65rem;
+        align-items: center;
+        justify-content: center;
+        padding: 0.3rem;
+        border: 1px solid rgba(255, 255, 255, 0.42);
+        border-radius: 12px;
+        background: #f7fbff;
+    }
+
+    .home-card-logo img {
+        display: block;
+        width: 100%;
+        height: 100%;
+        object-fit: contain;
+    }
+
+    .flip-card-title {
+        position: relative;
+        z-index: 1;
+        margin: 0.7rem 0 0.35rem;
+        color: #f0f7ff;
+        font-size: 1.16rem;
+        font-weight: 700;
+        letter-spacing: -0.02em;
+    }
+
+    .flip-card p {
+        position: relative;
+        z-index: 1;
+        margin: 0;
+        color: #afc3d6;
+        font-size: 0.91rem;
+        line-height: 1.52;
+    }
+
+    .flip-card-back p {
+        margin-top: 0.55rem;
+        color: #c2d2e2;
+    }
+
+    .home-card-hint {
+        color: #7d96ad;
+        font-size: 0.75rem;
+        letter-spacing: 0.03em;
+    }
+
+    @media (max-width: 700px) {
+        .top-header {
+            padding: 1.35rem;
+            border-radius: 18px;
+        }
+
+        .flip-card, .home-card {
+            min-height: 270px;
+            height: 270px;
+        }
+    }
+
+    @media (prefers-reduced-motion: reduce) {
+        *, *::before, *::after {
+            scroll-behavior: auto !important;
+            transition-duration: 0.01ms !important;
+            animation-duration: 0.01ms !important;
+            animation-iteration-count: 1 !important;
+        }
     }
 </style>
 """, unsafe_allow_html=True)
@@ -349,17 +739,107 @@ def _render_dados_de_tramitacao(
 # SIDEBAR / NAVEGAÇÃO
 # ==============================================================================
 
+AREAS_PAINEL = [
+    {
+        "id": "sei",
+        "url": URL_SEI,
+        "logo": True,
+        "titulo": "SEI-RN oficial",
+        "botao": "Abrir SEI-RN",
+        "resumo": "Acesse o sistema oficial do SEI-RN.",
+        "detalhe": "Abre o portal do SEI-RN em uma nova guia para entrar com seu acesso institucional.",
+    },
+    {
+        "id": "analise",
+        "menu": "1. Análise de processo",
+        "icone": "◉",
+        "titulo": "Análise de processo",
+        "botao": "Abrir análise",
+        "resumo": "Entenda o processo e encontre os próximos passos.",
+        "detalhe": "Documentos-fonte, rota, setor, assinaturas e rascunhos.",
+    },
+    {
+        "id": "historico",
+        "menu": "2. Processos e histórico",
+        "icone": "▤",
+        "titulo": "Processos e histórico",
+        "botao": "Abrir processos",
+        "resumo": "Localize processos, vínculos e histórico.",
+        "detalhe": "Processos atribuídos, vínculos e histórico de tramitações.",
+    },
+    {
+        "id": "medicoes",
+        "menu": "3. Medições e pagamentos",
+        "icone": "◇",
+        "titulo": "Medições e pagamentos",
+        "botao": "Abrir medições",
+        "resumo": "Acompanhe contrato, medições e pagamentos.",
+        "detalhe": "Valores, notas, empenhos, empresa, fiscais e vigência.",
+    },
+    {
+        "id": "modelos",
+        "menu": "4. Modelos, minutas e despachos",
+        "icone": "✦",
+        "titulo": "Modelos e documentos",
+        "botao": "Abrir documentos",
+        "resumo": "Consulte tipos SEI e prepare rascunhos.",
+        "detalhe": "Tipos SEI, modelos, despachos e rascunhos editáveis.",
+    },
+    {
+        "id": "leitura",
+        "menu": "5. Robô e leitura SEI",
+        "icone": "⌘",
+        "titulo": "Leitura do SEI",
+        "botao": "Abrir leitura SEI",
+        "resumo": "Leia documentos liberados na sua sessão SEI.",
+        "detalhe": "Leitura de documentos acessíveis e processos relacionados.",
+    },
+    {
+        "id": "unidades",
+        "menu": "6. Unidades e fluxos",
+        "icone": "⇄",
+        "titulo": "Unidades e fluxos",
+        "botao": "Abrir unidades",
+        "resumo": "Consulte setores e possíveis tramitações.",
+        "detalhe": "Setores de referência e fluxos para conferência.",
+    },
+    {
+        "id": "ia",
+        "menu": "7. Consultoria IA",
+        "icone": "✧",
+        "titulo": "Assistente de IA",
+        "botao": "Abrir assistente",
+        "resumo": "Organize dúvidas com apoio da inteligência artificial.",
+        "detalhe": "Dúvidas e documentos organizados com apoio da IA.",
+    },
+    {
+        "id": "configuracoes",
+        "menu": "8. Configurações",
+        "icone": "⚙",
+        "titulo": "Configurações",
+        "botao": "Abrir configurações",
+        "resumo": "Confira os motores de IA e o ambiente.",
+        "detalhe": "Status de IA e opções locais ou externas.",
+    },
+]
+
+
+def _navegar_para_area(destino: str) -> None:
+    st.session_state["menu_principal"] = destino
+
+
 st.sidebar.markdown("""
-<div style="padding: 10px 0 16px 0; border-bottom: 1px solid #e2e8f0; margin-bottom: 16px;">
-    <div style="font-size: 11px; font-weight: 800; color: #1d4ed8; letter-spacing: 1.5px;">ESTADO DO RN</div>
-    <div style="font-size: 18px; font-weight: 800; color: #0f2b48;">COADI-SPI-GAEB</div>
-    <div style="font-size: 12px; color: #64748b;">Subcoordenadoria de Patrimônio e Infraestrutura · SESAP-RN</div>
+<div class="sidebar-brand">
+    <div class="sidebar-brand-kicker">REDE DE TRABALHO · SEI-RN</div>
+    <div class="sidebar-brand-name">COADI <span style="color:#48e7f5">/</span> SPI <span style="color:#9b8cff">/</span> GAEB</div>
+    <div class="sidebar-brand-subtitle">Patrimônio e infraestrutura<br>SESAP-RN</div>
 </div>
 """, unsafe_allow_html=True)
 
 menu = st.sidebar.radio(
-    "Áreas do sistema",
+    "Navegar por área",
     [
+        "0. Central de comando",
         "1. Análise de processo",
         "2. Processos e histórico",
         "3. Medições e pagamentos",
@@ -390,10 +870,105 @@ st.sidebar.checkbox(
 
 
 # ==============================================================================
+# CENTRAL DE COMANDO
+# ==============================================================================
+
+if menu == "0. Central de comando":
+    st.markdown("""
+    <section class="home-hero">
+        <div class="home-eyebrow">COADI · SPI · GAEB &nbsp; / &nbsp; SESAP-RN</div>
+        <h1>Central de operações SEI</h1>
+        <p>Processos, documentos e contratos em um só lugar. Escolha uma área para começar; clique ou passe o cursor sobre os cards para ver o que existe em cada espaço.</p>
+    </section>
+    """, unsafe_allow_html=True)
+
+    busca_area = st.text_input(
+        "Buscar uma área",
+        key="busca_area_inicio",
+        placeholder="Ex.: processo, pagamento, documento, setor...",
+    )
+    termo_area = busca_area.strip().casefold()
+    areas_visiveis = [
+        area
+        for area in AREAS_PAINEL
+        if not termo_area
+        or termo_area
+        in " ".join(
+            (area["titulo"], area["resumo"], area["detalhe"])
+        ).casefold()
+    ]
+
+    if not areas_visiveis:
+        st.info("Nenhuma área corresponde à busca. Tente outro termo.")
+    else:
+        colunas_areas = st.columns(3, gap="large")
+        for indice_area, area in enumerate(areas_visiveis):
+            with colunas_areas[indice_area % len(colunas_areas)]:
+                icone_area = (
+                    f'<span class="home-card-logo"><img src="{LOGO_SEI_DATA_URI}" alt="Logo do SEI-RN"></span>'
+                    if area.get("logo")
+                    else f'<div class="home-card-icon">{area["icone"]}</div>'
+                )
+                st.markdown(
+                    f"""
+                    <label class="flip-card">
+                        <input class="flip-card-toggle" type="checkbox"
+                               aria-label="Vire o card: {area['titulo']}">
+                        <div class="flip-card-inner">
+                            <div class="flip-card-front">
+                                <div>
+                                    {icone_area}
+                                    <div class="home-card-kicker">ÁREA {indice_area + 1:02d}</div>
+                                    <div class="flip-card-title" role="heading" aria-level="3">{area['titulo']}</div>
+                                    <p>{area['resumo']}</p>
+                                </div>
+                                <div class="home-card-hint">Clique ou passe o cursor para virar ↻</div>
+                            </div>
+                            <div class="flip-card-back">
+                                <div>
+                                    <div class="home-card-kicker">O QUE VOCÊ ENCONTRA</div>
+                                    <div class="flip-card-title" role="heading" aria-level="3">{area['titulo']}</div>
+                                    <p>{area['detalhe']}</p>
+                                </div>
+                                <div class="home-card-hint">Use o botão abaixo para abrir</div>
+                            </div>
+                        </div>
+                    </label>
+                    """,
+                    unsafe_allow_html=True,
+                )
+                if area.get("url"):
+                    st.link_button(
+                        area["botao"],
+                        area["url"],
+                        key=f"home_open_{area['id']}",
+                        icon=":material/open_in_new:",
+                        type="primary",
+                        width="stretch",
+                        help="Abre o portal oficial do SEI-RN em uma nova guia.",
+                    )
+                else:
+                    st.button(
+                        area["botao"],
+                        key=f"home_open_{area['id']}",
+                        icon=":material/arrow_forward:",
+                        type="primary",
+                        width="stretch",
+                        on_click=_navegar_para_area,
+                        args=(area["menu"],),
+                    )
+
+    st.caption(
+        "As rotas, classificações e sugestões do painel são apoio à conferência; "
+        "a validação final deve ser feita nos autos e no cadastro vigente do SEI."
+    )
+
+
+# ==============================================================================
 # 1. ABA: ANÁLISE RÁPIDA / LEITURA EM TELA (PRINCIPAL)
 # ==============================================================================
 
-if menu == "1. Análise de processo":
+elif menu == "1. Análise de processo":
     st.markdown("""
     <div class="top-header">
         <div>
@@ -1542,6 +2117,81 @@ elif menu == "4. Modelos, minutas e despachos":
         </div>
     </div>
     """, unsafe_allow_html=True)
+
+    with st.expander("Catálogo de tipos documentais disponíveis no SEI", expanded=False):
+        st.caption(
+            "Nomes transcritos das capturas enviadas. A presença na lista não confirma "
+            "permissão, competência da COADI ou vigência do modelo; confira no SEI."
+        )
+        filtro_tipo_documento = st.text_input(
+            "Filtrar tipos documentais",
+            key="filtro_catalogo_tipos_sei",
+        )
+        tipos_filtrados = [
+            tipo
+            for tipo in TIPOS_DOCUMENTAIS_SEI
+            if filtro_tipo_documento.strip().casefold() in tipo.casefold()
+        ]
+        if not tipos_filtrados:
+            st.info("Nenhum tipo documental corresponde ao filtro.")
+        else:
+            indice_inicial_tipo = (
+                tipos_filtrados.index("Despacho")
+                if not filtro_tipo_documento.strip() and "Despacho" in tipos_filtrados
+                else 0
+            )
+            tipo_documento_sei = st.selectbox(
+                "Tipo documental no SEI",
+                tipos_filtrados,
+                index=indice_inicial_tipo,
+                key="tipo_documento_catalogo_sei",
+            )
+            tipo_normalizado = tipo_documento_sei.casefold()
+            if tipo_normalizado == "externo":
+                st.info(
+                    "Documento Externo é anexado ao processo; não é uma minuta interna "
+                    "para gerar no editor do SEI."
+                )
+            elif "teste" in tipo_normalizado:
+                st.warning(
+                    "Este item parece ser de teste/homologação. Não use em processo oficial "
+                    "sem confirmar que o tipo ainda está ativo e autorizado."
+                )
+            else:
+                st.warning(
+                    "O rascunho abaixo é uma estrutura genérica, não o modelo oficial desse tipo. "
+                    "Para formulários e modelos próprios, use o documento nativo disponível no SEI."
+                )
+                if st.button(
+                    "Preparar rascunho-base",
+                    key="preparar_rascunho_tipo_sei",
+                ):
+                    chave_rascunho = f"rascunho_tipo_sei_editor_{tipo_documento_sei}"
+                    st.session_state[chave_rascunho] = (
+                        gerar_rascunho_tipo_documento_sei(
+                            tipo_documento_sei,
+                            (
+                                st.session_state.get("resultado_analise") or {}
+                            ).get("local") or {},
+                        )
+                    )
+                    st.session_state["rascunho_tipo_sei_tipo"] = tipo_documento_sei
+
+                if st.session_state.get("rascunho_tipo_sei_tipo") == tipo_documento_sei:
+                    chave_rascunho = f"rascunho_tipo_sei_editor_{tipo_documento_sei}"
+                    texto_rascunho_tipo_sei = st.text_area(
+                        "Rascunho para revisar e copiar no SEI",
+                        height=320,
+                        key=chave_rascunho,
+                        persist_state="session",
+                    )
+                    st.download_button(
+                        "Baixar rascunho-base em .txt",
+                        data=texto_rascunho_tipo_sei.encode("utf-8"),
+                        file_name="rascunho_tipo_documento_sei.txt",
+                        mime="text/plain",
+                        key="baixar_rascunho_tipo_sei",
+                    )
 
     catalogo = listar_catalogo()
     opcoes_modelos = [f"{m['titulo']} ({m['orgao']})" for m in catalogo]
