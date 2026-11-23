@@ -29,6 +29,7 @@ from banco import (
     verificar_unidade_faltante,
     buscar_duplicidade_no_texto,
     salvar_caso_sucesso,
+    atualizar_caso_sucesso,
     listar_casos_sucesso,
     listar_medicoes_e_pagamentos,
     listar_contratos,
@@ -39,9 +40,15 @@ from banco import (
     salvar_contato,
     salvar_pagamento,
     atualizar_status_notificacao_medicao,
+    listar_processos_sei_indexados,
 )
 from analisador_sei import analisar, extrair_dados_locais
-from orientador import diagnosticar_e_orientar, calcular_alerta_visual
+from orientador import (
+    UNIDADE_REFERENCIA,
+    caso_tramitou_pela_unidade,
+    diagnosticar_e_orientar,
+    calcular_alerta_visual,
+)
 from modelos_sei import (
     CATALOGO_MODELOS,
     TIPOS_DOCUMENTAIS_SEI,
@@ -603,6 +610,8 @@ if "opcao_acao_selecionada" not in st.session_state:
     st.session_state["opcao_acao_selecionada"] = None
 if "processos_atribuidos_resultado" not in st.session_state:
     st.session_state["processos_atribuidos_resultado"] = []
+if "resultado_leitura_lote" not in st.session_state:
+    st.session_state["resultado_leitura_lote"] = None
 
 
 def _abrir_processo_no_analisador(numero_processo: str) -> None:
@@ -690,12 +699,64 @@ def _render_dados_de_tramitacao(
     )
     with st.container(border=True):
         st.subheader("Documentos, destino e assinaturas")
+        status_andamento = ia_resultado.get("status_andamento")
+        ultima_movimentacao = ia_resultado.get("ultima_movimentacao")
+        unidade_atual = ia_resultado.get("unidade_atual")
+        contexto_modelo = ia_resultado.get("contexto_modelo") or {}
+        cobertura_modelo = ia_resultado.get("cobertura_leitura") or {}
+        if (
+            status_andamento
+            or ultima_movimentacao
+            or unidade_atual
+            or contexto_modelo
+            or cobertura_modelo
+        ):
+            with st.expander("Andamento identificado pela IA", expanded=True):
+                st.write(
+                    "**Etapa/situação identificada:**",
+                    status_andamento or "Não identificada nos dados enviados.",
+                )
+                st.write(
+                    "**Última movimentação comprovada no texto:**",
+                    ultima_movimentacao or "Não identificada nos dados enviados.",
+                )
+                st.write(
+                    "**Unidade atual:**",
+                    unidade_atual or "Não confirmada pelos dados fornecidos.",
+                )
+                if contexto_modelo:
+                    st.caption(
+                        f"Contexto da IA: {contexto_modelo.get('caracteres_enviados', 0)} "
+                        f"de {contexto_modelo.get('caracteres_disponiveis', 0)} caracteres "
+                        "do processo enviados."
+                    )
+                    if contexto_modelo.get("trechos_intermediarios_omitidos"):
+                        st.warning(
+                            "A IA recebeu trechos do início e do fim; partes intermediárias "
+                            "foram omitidas. Confira a leitura integral antes de concluir."
+                        )
+                if (
+                    cobertura_modelo.get("relatorio_recebido")
+                    and not cobertura_modelo.get("sem_falhas_detectadas")
+                ):
+                    st.warning(
+                        "O relatório indica leitura incompleta ou falhas; a ausência de "
+                        "uma informação não prova que ela não exista nos autos."
+                    )
+                st.caption(
+                    "A IA não consulta o SEI por conta própria: essas informações são "
+                    "extraídas do texto e do relatório de leitura disponibilizados pelo app."
+                )
         destino = orientacao.get("unidade_destino") or "Unidade competente a confirmar no cadastro do SEI"
         st.write("**Setor/unidade destinatária sugerida:**", destino)
         st.caption("Confirme a sigla, competência, unidade e ordem de tramitação no cadastro vigente do SEI.")
         st.write("**Documento a produzir no SEI:**", tipo_documento)
         st.markdown("**Por que essa rota foi sugerida?**")
         st.write(motivo_rota)
+        fontes_juridicas = ia_resultado.get("fontes_consultadas")
+        if fontes_juridicas:
+            st.markdown("**Pesquisa jurídica / fontes consultadas**")
+            st.write(fontes_juridicas)
         st.caption(
             "A rota é uma sugestão baseada no tipo de processo e nas informações extraídas; "
             "não é um comando de tramitação nem substitui a decisão do servidor."
@@ -867,6 +928,17 @@ st.sidebar.checkbox(
         "sem autorização institucional."
     ),
 )
+st.sidebar.checkbox(
+    "Autorizar pesquisa jurídica online",
+    value=False,
+    key="pesquisar_fontes_oficiais",
+    help=(
+        "Quando ativada, envia ao Google Search apenas termos jurídicos genéricos "
+        "selecionados automaticamente. Não envia autos, anexos, nomes, números de "
+        "processo, IDs SEI, contratos ou valores. Requer chave Gemini configurada; "
+        "o uso pode estar sujeito às quotas e cobranças do provedor."
+    ),
+)
 
 
 # ==============================================================================
@@ -1014,6 +1086,17 @@ elif menu == "1. Análise de processo":
         </div>
         """, unsafe_allow_html=True)
 
+        ler_abas_relacionadas = st.checkbox(
+            "Incluir outras abas SEI abertas na janela do robô, somente se o processo estiver relacionado",
+            value=True,
+            key="ler_abas_sei_relacionadas_autorizadas",
+            help=(
+                "Com autorização, o robô verifica títulos e URLs das abas abertas no Chrome que ele controla. "
+                "Só lê documentos de abas cujo processo esteja vinculado na árvore do SEI. "
+                "Abas sem vínculo não são lidas; nenhuma ação de tramitação é executada."
+            ),
+        )
+
         col_con1, col_con2, col_con3 = st.columns([2, 3, 1])
 
         with col_con1:
@@ -1037,7 +1120,9 @@ elif menu == "1. Análise de processo":
             ):
                 with st.spinner("Lendo processo na tela do Chrome e analisando processos relacionados..."):
                     res = robo.capturar_processo_tela_atual(
-                        permitir_ia_externa=st.session_state["permitir_ia_externa"]
+                        permitir_ia_externa=st.session_state["permitir_ia_externa"],
+                        pesquisar_fontes_oficiais=st.session_state["pesquisar_fontes_oficiais"],
+                        ler_abas_relacionadas=ler_abas_relacionadas,
                     )
                     if res.get("sucesso"):
                         st.session_state["resultado_analise"] = res["analise"]
@@ -1062,6 +1147,166 @@ elif menu == "1. Análise de processo":
                     '</button></a>',
                     unsafe_allow_html=True,
                 )
+
+        st.markdown("#### Base local — processos da lista atual")
+        st.caption(
+            "Abra no Chrome controlado pelo robô o Controle de Processos e a visualização "
+            "desejada. A leitura percorre os processos que aparecem nessa lista, um por vez, "
+            "e não abre automaticamente todas as áreas do menu SEI."
+        )
+        st.warning(
+            "A leitura depende das permissões e do carregamento do SEI. Documentos "
+            "digitalizados sem texto extraível, indisponíveis ou que falharem serão "
+            "marcados como lacunas. Mantenha o Chrome aberto; minimizá-lo pode atrasar "
+            "ou interromper carregamentos."
+        )
+        if st.button(
+            "Ler e indexar todos os processos desta lista",
+            type="primary",
+            disabled=not conectado,
+            key="ler_todos_processos_lista_atual",
+        ):
+            barra_progresso = st.progress(0.0, text="Preparando leitura da lista...")
+            status_progresso = st.empty()
+
+            def atualizar_progresso(
+                atual: int, total: int, resultado_item: Dict[str, Any]
+            ) -> None:
+                percentual = atual / total if total else 0.0
+                barra_progresso.progress(
+                    percentual,
+                    text=f"Processo {atual} de {total}",
+                )
+                numero_item = (
+                    resultado_item.get("numero_processo")
+                    or resultado_item.get("id_procedimento")
+                    or "sem identificador"
+                )
+                status_item = (
+                    "leitura integral confirmada"
+                    if resultado_item.get("sucesso")
+                    else "leitura parcial ou falha"
+                )
+                status_progresso.write(f"{numero_item}: {status_item}")
+
+            with st.spinner("Percorrendo os processos exibidos no SEI..."):
+                st.session_state["resultado_leitura_lote"] = (
+                    robo.ler_processos_lista_atual(progresso=atualizar_progresso)
+                )
+
+        resultado_lote = st.session_state.get("resultado_leitura_lote")
+        if resultado_lote:
+            if resultado_lote.get("sucesso"):
+                st.success(resultado_lote.get("mensagem", "Leitura concluída."))
+            elif resultado_lote.get("resultados"):
+                st.warning(
+                    resultado_lote.get("mensagem", "Leitura parcial; confira as lacunas.")
+                )
+            else:
+                st.error(resultado_lote.get("mensagem", "Não foi possível ler a lista."))
+
+            resultados_lote = resultado_lote.get("resultados") or []
+            if resultados_lote:
+                st.dataframe(
+                    [
+                        {
+                            "Processo SEI": item.get("numero_processo") or "Não identificado",
+                            "ID do procedimento": item.get("id_procedimento"),
+                            "Documentos identificados": item.get("documentos_identificados", 0),
+                            "Textos extraídos": item.get("documentos_lidos", 0),
+                            "Cobertura": (
+                                "Integral confirmada"
+                                if item.get("sucesso")
+                                else "Parcial / não confirmada"
+                            ),
+                            "Resumo para triagem": item.get("resumo", ""),
+                            "Providência sugerida (conferir)": item.get("proxima_acao", ""),
+                            "Destino sugerido (confirmar)": item.get("destino_sugerido", ""),
+                            "Lacunas": "; ".join(item.get("falhas_leitura") or []),
+                        }
+                        for item in resultados_lote
+                    ],
+                    hide_index=True,
+                    alt="Cobertura da leitura em lote dos processos do SEI",
+                )
+                for item in resultados_lote:
+                    numero_item = (
+                        item.get("numero_processo")
+                        or item.get("id_procedimento")
+                        or "Processo sem identificador"
+                    )
+                    with st.expander(f"Próximos passos — {numero_item}"):
+                        st.write("**Resumo para triagem:**", item.get("resumo", "Não disponível."))
+                        contexto_modelo = item.get("contexto_modelo") or {}
+                        cobertura_modelo = item.get("cobertura_leitura") or {}
+                        if contexto_modelo:
+                            st.caption(
+                                f"Contexto da IA: {contexto_modelo.get('caracteres_enviados', 0)} "
+                                f"de {contexto_modelo.get('caracteres_disponiveis', 0)} caracteres "
+                                "do processo enviados."
+                            )
+                        if contexto_modelo.get("trechos_intermediarios_omitidos"):
+                            st.warning(
+                                "A IA recebeu trechos do início e do fim; partes intermediárias "
+                                "foram omitidas. Confira os autos antes de concluir."
+                            )
+                        if (
+                            cobertura_modelo.get("relatorio_recebido")
+                            and not cobertura_modelo.get("sem_falhas_detectadas")
+                        ):
+                            st.warning(
+                                "A leitura do SEI foi parcial; não conclua pela ausência "
+                                "de informação que não pôde ser extraída."
+                            )
+                        st.write(
+                            "**Providência sugerida:**",
+                            item.get("proxima_acao", "Revisar os autos para definir a providência."),
+                        )
+                        st.write(
+                            "**Destino sugerido:**",
+                            item.get("destino_sugerido", "Confirmar competência no SEI-RN."),
+                        )
+                        st.caption(
+                            "Sugestões automatizadas não confirmam competência, prazo "
+                            "ou autorização para tramitar."
+                        )
+                        if item.get("falhas_leitura"):
+                            st.warning("Lacunas: " + "; ".join(item["falhas_leitura"]))
+                        if item.get("numero_processo"):
+                            st.button(
+                                "Abrir análise completa e minuta",
+                                key=f"abrir_analise_lote_{item.get('id_procedimento')}",
+                                on_click=_abrir_processo_no_analisador,
+                                args=(item["numero_processo"],),
+                            )
+            if resultado_lote.get("erros"):
+                st.warning("Problemas de indexação: " + "; ".join(resultado_lote["erros"]))
+            if resultado_lote.get("falhas_leitura"):
+                with st.expander("Detalhes das falhas e documentos não acessados"):
+                    st.write(resultado_lote["falhas_leitura"])
+
+        with st.expander("Processos já indexados localmente"):
+            indexados = listar_processos_sei_indexados()
+            if indexados:
+                st.dataframe(
+                    [
+                        {
+                            "Processo SEI": item.get("numero_processo") or "Não identificado",
+                            "ID do procedimento": item.get("id_procedimento"),
+                            "Lista de origem": item.get("lista_origem"),
+                            "Última leitura": item.get("status_leitura") or "Ainda não lido",
+                            "Última indexação": item.get("data_indexacao"),
+                            "Data da leitura": item.get("data_leitura") or "—",
+                            "Documentos com texto": item.get("documentos_lidos", 0),
+                            "Falhas": item.get("erro_leitura") or "",
+                        }
+                        for item in indexados
+                    ],
+                    hide_index=True,
+                    alt="Processos indexados na base local",
+                )
+            else:
+                st.info("Nenhum processo foi indexado nesta base local.")
 
     st.write("")
 
@@ -1155,6 +1400,7 @@ elif menu == "1. Análise de processo":
                     usar_ia=usar_ia,
                     origem=origem_dados,
                     permitir_ia_externa=st.session_state["permitir_ia_externa"],
+                    pesquisar_fontes_oficiais=st.session_state["pesquisar_fontes_oficiais"],
                 )
                 st.session_state["resultado_analise"] = res
                 st.session_state["processo_ativo"] = res["numero"]
@@ -1223,6 +1469,94 @@ elif menu == "1. Análise de processo":
             "Sugestões de próximos passos com base no texto disponível; "
             "confirme fatos, documentos, competência e regras antes de decidir ou tramitar."
         )
+
+        fluxo_historico = orientacao.get("fluxo_historico") or {}
+        with st.expander("Lógica do fluxo e pedido sugerido em cada despacho", expanded=False):
+            st.write(fluxo_historico.get("fonte") or "Fluxo histórico não disponível.")
+            st.caption(
+                f"São usados como referência os casos semelhantes que tramitaram pela "
+                f"{UNIDADE_REFERENCIA}. Um caso concluído é referência histórica; duas ou "
+                "mais rotas iguais indicam recorrência. Casos em andamento são provisórios. "
+                "Isso não substitui normas, competência nem a conferência dos autos. O "
+                "responsável nominal só é informado quando consta de fonte verificável."
+            )
+            precedentes = fluxo_historico.get("precedentes") or []
+            fluxos_provisorios = fluxo_historico.get("fluxos_provisorios") or []
+            if precedentes:
+                st.dataframe(
+                    [
+                        {
+                            "Processo de referência": caso["numero_processo"],
+                            "Objeto": caso["objeto"],
+                            "Tipo": caso["tipo_processo"],
+                            "Regime": caso["regime_legal"],
+                            "Similaridade textual do objeto": (
+                                f"{caso['similaridade']}%"
+                                if caso["similaridade"] is not None
+                                else "Não calculada"
+                            ),
+                            "Situação": caso["situacao"],
+                            "Unidade que tramitou": caso["unidade_participante"],
+                            "Fluxo registrado": caso["fluxo_tramitacao"],
+                            "Documentos registrados": caso["documentos_utilizados"] or "Não informados",
+                        }
+                        for caso in precedentes
+                    ],
+                    hide_index=True,
+                    alt="Casos reais concluídos da unidade e seus fluxos registrados",
+                )
+            elif not fluxos_provisorios:
+                st.info(
+                    "Não há casos concluídos com êxito comparáveis da unidade cadastrados com fluxo. "
+                    "A sequência abaixo é apenas o fluxo de referência do aplicativo."
+                )
+            else:
+                st.info(
+                    "Não há caso concluído com êxito suficiente para definir a rota histórica. "
+                    "Os processos em andamento abaixo são apenas referências provisórias."
+                )
+            if fluxos_provisorios:
+                st.markdown("**Fluxos observados em processos ainda em andamento**")
+                st.caption(
+                    f"São processos que já tramitaram pela {UNIDADE_REFERENCIA}; "
+                    "a rota registrada pode mudar e não é tratada como fluxo validado."
+                )
+                st.dataframe(
+                    [
+                        {
+                            "Processo em andamento": caso["numero_processo"],
+                            "Objeto": caso["objeto"],
+                            "Similaridade textual do objeto": f"{caso['similaridade']}%",
+                            "Situação": caso["situacao"],
+                            "Unidade que tramitou": caso["unidade_participante"],
+                            "Fluxo observado até aqui": caso["fluxo_tramitacao"],
+                            "Documentos/IDs registrados": caso["documentos_utilizados"] or "Não informados",
+                        }
+                        for caso in fluxos_provisorios
+                    ],
+                    hide_index=True,
+                    alt="Fluxos provisórios de processos em andamento da unidade",
+                )
+            for etapa in fluxo_historico.get("etapas") or []:
+                st.markdown(
+                    f"**Etapa {etapa['ordem']} — destino sugerido:** {etapa['destino']}"
+                )
+                st.write("**Lógica:**", etapa["logica"])
+                st.write("**Pedido sugerido para o despacho:**", etapa["pedido"])
+                st.write(
+                    "**Responsável nominal:**",
+                    etapa.get(
+                        "responsavel_nominal",
+                        "Não identificado automaticamente; confirmar no cadastro vigente do SEI.",
+                    ),
+                )
+                st.caption(etapa["referencia"])
+                st.text_area(
+                    "Minuta desta etapa — revise e copie para o editor SEI",
+                    value=etapa.get("minuta", "Não foi possível gerar a minuta desta etapa."),
+                    height=300,
+                    key=f"minuta_fluxo_{num_proc}_{etapa['ordem']}",
+                )
 
         opcoes = orientacao["opcoes_acoes"]
         nomes_opcoes = [f"{o['titulo']} ({o['urgencia']})" for o in opcoes]
@@ -1383,6 +1717,7 @@ elif menu == "2. Processos e histórico":
                             robo_processos.varrer_processos_atribuidos(
                                 limite=int(limite_atribuidos),
                                 permitir_ia_externa=st.session_state["permitir_ia_externa"],
+                                pesquisar_fontes_oficiais=st.session_state["pesquisar_fontes_oficiais"],
                             )
                         )
                     if st.session_state["processos_atribuidos_resultado"]:
@@ -2262,6 +2597,162 @@ elif menu == "4. Modelos, minutas e despachos":
         bytes_docx_mod = gerar_docx_minuta(titulo=mod_selecionado["titulo"], texto_minuta=texto_editavel_mod, dados_processo=dados_base)
         st.download_button("📄 Baixar rascunho .docx", data=bytes_docx_mod, file_name=f"{mod_selecionado['id']}.docx", mime="application/vnd.openxmlformats-officedocument.wordprocessingml.document", width="stretch")
 
+    with st.expander("Registrar fluxo real da unidade como referência", expanded=False):
+        st.caption(
+            f"Registre apenas processos que efetivamente tramitaram pela {UNIDADE_REFERENCIA}. "
+            "Casos concluídos são referências históricas da unidade; fluxos de processos "
+            "em andamento são exibidos separadamente como provisórios."
+        )
+        with st.form("form_precedente_fluxo"):
+            numero_precedente = st.text_input(
+                "Número do processo SEI",
+                placeholder="Ex.: 00610054.000987/2026-13",
+            )
+            tipo_precedente = st.text_input(
+                "Tipo do processo",
+                placeholder="Ex.: MEDICAO, OBRA, ADITIVO",
+            )
+            orgao_precedente = st.selectbox(
+                "Órgão",
+                ["SESAP-RN", "SEAD-RN"],
+            )
+            st.text_input(
+                "Unidade que participou da tramitação",
+                value=UNIDADE_REFERENCIA,
+                disabled=True,
+            )
+            situacao_precedente = st.selectbox(
+                "Situação do processo",
+                [
+                    "Em andamento — fluxo provisório",
+                    "Concluído com êxito — referência confirmada",
+                    "Concluído — referência histórica; resultado não classificado",
+                ],
+            )
+            regime_precedente = st.text_input(
+                "Regime jurídico comprovado (opcional)",
+                placeholder="Ex.: Lei 14.133/2021",
+            )
+            objeto_precedente = st.text_input(
+                "Objeto resumido",
+                placeholder="Descreva o assunto sem dados pessoais desnecessários",
+            )
+            fluxo_precedente = st.text_area(
+                "Fluxo efetivamente percorrido, na ordem",
+                placeholder="Ex.: Unidade demandante -> Fiscal do contrato -> SGC -> COFIN",
+                help="Separe as etapas por seta, ponto e vírgula ou uma linha por unidade.",
+            )
+            documentos_precedente = st.text_area(
+                "Documentos/IDs SEI relevantes usados",
+                placeholder="Liste os títulos e IDs que sustentaram o fluxo, se disponíveis",
+            )
+            observacoes_precedente = st.text_area(
+                "Observações gerais sobre a lógica do fluxo (opcional)",
+                placeholder="Registre exigências ou decisões efetivamente documentadas.",
+            )
+            unidade_confirmada = st.checkbox(
+                f"Confirmo que os autos mostram que o processo tramitou pela {UNIDADE_REFERENCIA}."
+            )
+            situacao_confirmada = st.checkbox(
+                "Confirmo que conferi nos autos a situação selecionada e o fluxo já percorrido."
+            )
+            registrar_precedente = st.form_submit_button(
+                "Registrar/atualizar referência da unidade"
+            )
+
+        if registrar_precedente:
+            numero_validado = extrair_numero_processo(numero_precedente)
+            if not unidade_confirmada:
+                st.error(f"Confirme nos autos a tramitação pela {UNIDADE_REFERENCIA}.")
+            elif not situacao_confirmada:
+                st.error("Confirme a situação e o fluxo efetivamente percorrido nos autos.")
+            elif not numero_validado:
+                st.error("Informe um número de processo SEI válido.")
+            elif not tipo_precedente.strip() or not fluxo_precedente.strip():
+                st.error("Informe o tipo do processo e o fluxo efetivamente percorrido.")
+            else:
+                casos_existentes = listar_casos_sucesso()
+                caso_existente = any(
+                    caso.get("numero_processo") == numero_validado
+                    for caso in casos_existentes
+                )
+                resultado_referencia = {
+                    "Em andamento — fluxo provisório": "EM_ANDAMENTO",
+                    "Concluído com êxito — referência confirmada": "CONCLUIDO_COM_EXITO",
+                    "Concluído — referência histórica; resultado não classificado":
+                        "CONCLUIDO_REFERENCIA",
+                }[situacao_precedente]
+                campos_referencia = {
+                    "numero_processo": numero_validado,
+                    "tipo_processo": tipo_precedente.strip().upper(),
+                    "orgao": orgao_precedente,
+                    "unidade_participante": UNIDADE_REFERENCIA,
+                    "regime_legal": regime_precedente.strip(),
+                    "objeto": objeto_precedente.strip(),
+                    "resultado": resultado_referencia,
+                    "documentos_utilizados": documentos_precedente.strip(),
+                    "fluxo_tramitacao": fluxo_precedente.strip(),
+                    "observacoes": observacoes_precedente.strip(),
+                    "data_conclusao": "",
+                }
+                if caso_existente:
+                    atualizados = atualizar_caso_sucesso(**campos_referencia)
+                    if not atualizados:
+                        st.error("Não foi possível atualizar o registro existente.")
+                    else:
+                        st.success(
+                            "Referência da unidade atualizada sem criar um segundo registro "
+                            "para o mesmo processo."
+                        )
+                        st.rerun()
+                else:
+                    salvar_caso_sucesso(**campos_referencia)
+                    st.success(
+                        "Referência real da unidade registrada. Ela poderá apoiar análises "
+                        "futuras sem substituir a conferência do processo."
+                    )
+                    st.rerun()
+
+        precedentes_registrados = [
+            caso for caso in listar_casos_sucesso()
+            if caso_tramitou_pela_unidade(caso)
+            and caso.get("resultado") in (
+                "CONCLUIDO_COM_EXITO",
+                "CONCLUIDO_REFERENCIA",
+                "CONCLUIDO",
+                "EM_ANDAMENTO",
+            )
+            and caso.get("fluxo_tramitacao")
+        ]
+        if precedentes_registrados:
+            st.dataframe(
+                [
+                    {
+                        "Processo": caso.get("numero_processo") or "Não identificado",
+                        "Órgão": caso.get("orgao") or "Não informado",
+                        "Tipo": caso.get("tipo_processo") or "Não informado",
+                        "Objeto": caso.get("objeto") or "Não informado",
+                        "Situação": {
+                            "EM_ANDAMENTO": "Em andamento — fluxo provisório",
+                            "CONCLUIDO_COM_EXITO": "Concluído com êxito — referência confirmada",
+                            "CONCLUIDO_REFERENCIA":
+                                "Concluído — referência histórica; resultado não classificado",
+                            "CONCLUIDO":
+                                "Concluído — referência histórica; resultado não classificado",
+                        }.get(caso.get("resultado"), "Situação não classificada"),
+                        "Fluxo percorrido": caso.get("fluxo_tramitacao") or "",
+                    }
+                    for caso in precedentes_registrados[:20]
+                ],
+                hide_index=True,
+                alt="Fluxos reais de processos que tramitaram pela unidade",
+            )
+        else:
+            st.info(
+                f"Ainda não há fluxos de processos que tramitaram pela {UNIDADE_REFERENCIA} "
+                "registrados neste banco local."
+            )
+
 
 # ==============================================================================
 # 4. ABA: ROBÔ AUTOMÁTICO SEI (SELENIUM)
@@ -2282,7 +2773,7 @@ elif menu == "5. Robô e leitura SEI":
     1. Clique no botão abaixo para **iniciar o Robô Selenium em uma nova janela**.
     2. O navegador Google Chrome se abrirá na tela de login do **SEI-RN**.
     3. Efetue seu login com CPF e senha normalmente.
-    4. O robô inventaria a árvore, tenta ler cada documento e percorre processos relacionados acessíveis.
+    4. Não é necessário abrir cada documento: o robô seleciona os itens da árvore e lê o visualizador do SEI. Também pode processar abas inativas; uma janela minimizada pode limitar o carregamento.
     5. A interface informa itens não acessados; a análise não substitui conferência humana dos autos.
     """)
 
@@ -2389,6 +2880,7 @@ elif menu == "7. Consultoria IA":
                         pergunta_usuario,
                         texto_anexos,
                         permitir_ia_externa=st.session_state["permitir_ia_externa"],
+                        pesquisar_fontes_oficiais=st.session_state["pesquisar_fontes_oficiais"],
                     )
                     st.markdown("### Resposta assistiva da IA (não constitui parecer):")
                     st.markdown(resposta)
@@ -2417,6 +2909,12 @@ elif menu == "8. Configurações":
     """, unsafe_allow_html=True)
 
     st.markdown("### 🤖 Status dos Motores de IA")
+    st.info(
+        "Ollama local e Gemini usam o mesmo perfil de análise SEI-RN. O app prioriza "
+        "o Ollama; o Gemini só recebe texto quando a autorização correspondente está "
+        "ativada. A análise agora solicita última movimentação, evidências, pendências "
+        "e próxima providência, sem tratar sugestão como andamento oficial."
+    )
     col_c1, col_c2 = st.columns(2)
 
     with col_c1:

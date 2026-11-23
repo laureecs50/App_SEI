@@ -102,6 +102,22 @@ def inicializar():
     """)
 
     cur.execute("""
+    CREATE TABLE IF NOT EXISTS processos_sei_indexados (
+        id INTEGER PRIMARY KEY AUTOINCREMENT,
+        id_procedimento TEXT NOT NULL,
+        numero_processo TEXT DEFAULT '',
+        lista_origem TEXT DEFAULT '',
+        data_indexacao TEXT,
+        status_leitura TEXT DEFAULT 'INDEXADO',
+        data_leitura TEXT,
+        documentos_identificados INTEGER DEFAULT 0,
+        documentos_lidos INTEGER DEFAULT 0,
+        erro_leitura TEXT DEFAULT '',
+        UNIQUE (id_procedimento, lista_origem)
+    )
+    """)
+
+    cur.execute("""
     CREATE TABLE IF NOT EXISTS configuracoes (
         chave TEXT PRIMARY KEY,
         valor TEXT
@@ -250,6 +266,14 @@ def inicializar():
         "analises": ["orgao", "regime_legal", "tipo_processo", "tipo_documento_sei", "modelo_minuta_id"],
         "medicoes": ["contrato", "cnpj", "ordem_bancaria", "status_pagamento", "notificar_empenho", "notificar_nf", "processo_origem", "documentos_sei"],
         "pagamentos": ["contrato", "numero_medicao"],
+        "casos_sucesso": ["unidade_participante"],
+        "processos_sei_indexados": [
+            "status_leitura",
+            "data_leitura",
+            "documentos_identificados",
+            "documentos_lidos",
+            "erro_leitura",
+        ],
     }
     for tab, cols in tabelas_colunas.items():
         cur.execute(f"PRAGMA table_info({tab})")
@@ -318,7 +342,7 @@ def inicializar():
     """)
 
     # ----------------------------------------------------------------
-    # TABELA: CASOS DE SUCESSO (processos finalizados com êxito)
+    # TABELA: HISTÓRICO DE FLUXOS QUE PASSARAM PELA UNIDADE
     # ----------------------------------------------------------------
     cur.execute("""
     CREATE TABLE IF NOT EXISTS casos_sucesso (
@@ -336,7 +360,8 @@ def inicializar():
         fluxo_tramitacao TEXT,
         observacoes TEXT,
         data_conclusao TEXT,
-        data_registro TEXT
+        data_registro TEXT,
+        unidade_participante TEXT DEFAULT ''
     )
     """)
 
@@ -457,6 +482,79 @@ def obter_processo(numero: str) -> Optional[Dict[str, Any]]:
     return dict(dado) if dado else None
 
 
+def salvar_indice_processo_sei(
+    id_procedimento: str,
+    numero_processo: str = "",
+    lista_origem: str = "",
+) -> None:
+    if not id_procedimento.strip():
+        raise ValueError("ID de procedimento SEI é obrigatório para indexação.")
+    conn = conectar()
+    conn.execute(
+        """INSERT INTO processos_sei_indexados (
+            id_procedimento, numero_processo, lista_origem, data_indexacao
+        ) VALUES (?, ?, ?, ?)
+        ON CONFLICT(id_procedimento, lista_origem) DO UPDATE SET
+            numero_processo = COALESCE(NULLIF(excluded.numero_processo, ''), processos_sei_indexados.numero_processo),
+            data_indexacao = excluded.data_indexacao""",
+        (id_procedimento.strip(), numero_processo.strip(), lista_origem.strip(), agora()),
+    )
+    conn.commit()
+    conn.close()
+
+
+def listar_processos_sei_indexados(limite: int = 1000) -> List[Dict[str, Any]]:
+    conn = conectar()
+    cur = conn.cursor()
+    cur.execute(
+        """SELECT * FROM processos_sei_indexados
+        ORDER BY data_indexacao DESC, id DESC LIMIT ?""",
+        (limite,),
+    )
+    registros = [dict(row) for row in cur.fetchall()]
+    conn.close()
+    return registros
+
+
+def atualizar_leitura_processo_sei(
+    id_procedimento: str,
+    lista_origem: str,
+    status_leitura: str,
+    documentos_identificados: int = 0,
+    documentos_lidos: int = 0,
+    erro_leitura: str = "",
+) -> None:
+    status_validos = {"INTEGRAL", "PARCIAL", "FALHA"}
+    if status_leitura not in status_validos:
+        raise ValueError(f"Status de leitura SEI inválido: {status_leitura}")
+    if not id_procedimento.strip() or not lista_origem.strip():
+        raise ValueError("ID do procedimento e lista de origem são obrigatórios.")
+
+    conn = conectar()
+    cursor = conn.execute(
+        """UPDATE processos_sei_indexados
+        SET status_leitura = ?, data_leitura = ?, documentos_identificados = ?,
+            documentos_lidos = ?, erro_leitura = ?
+        WHERE id_procedimento = ? AND lista_origem = ?""",
+        (
+            status_leitura,
+            agora(),
+            max(0, documentos_identificados),
+            max(0, documentos_lidos),
+            erro_leitura.strip(),
+            id_procedimento.strip(),
+            lista_origem.strip(),
+        ),
+    )
+    if cursor.rowcount != 1:
+        conn.close()
+        raise ValueError(
+            f"Processo SEI {id_procedimento} não consta na lista indexada."
+        )
+    conn.commit()
+    conn.close()
+
+
 def salvar_processo_completo(
     numero: str,
     texto: str = "",
@@ -501,7 +599,7 @@ def salvar_processo_completo(
             data_coleta    = excluded.data_coleta
         """,
         (
-            numero, texto[:60000], resumo, tema, orgao, regime_legal, tipo_processo,
+            numero, texto, resumo, tema, orgao, regime_legal, tipo_processo,
             urgencia, caminho_pdf, ids_documentos, contratos, empenhos,
             notas_fiscais, valores, agora(), origem,
         ),
@@ -1376,7 +1474,7 @@ def buscar_duplicidade_no_texto(item_termo: str, processo_atual: str) -> List[Di
 
 
 # ==============================================================================
-# CASOS DE SUCESSO (PROCESSOS FINALIZADOS COM ÊXITO)
+# HISTÓRICO DE FLUXOS REAIS DA UNIDADE
 # ==============================================================================
 
 def salvar_caso_sucesso(
@@ -1393,26 +1491,71 @@ def salvar_caso_sucesso(
     fluxo_tramitacao: str = "",
     observacoes: str = "",
     data_conclusao: str = "",
+    unidade_participante: str = "",
 ):
-    """Registra um caso de sucesso como referência para futuros processos."""
+    """Registra um caso real como referência para análises futuras."""
     conn = conectar()
     cur = conn.cursor()
     cur.execute(
         """INSERT INTO casos_sucesso (
             numero_processo, tipo_processo, orgao, regime_legal, objeto, empresa,
             contrato, valor, resultado, documentos_utilizados, fluxo_tramitacao,
-            observacoes, data_conclusao, data_registro
-        ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)""",
+            observacoes, data_conclusao, data_registro, unidade_participante
+        ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)""",
         (numero_processo, tipo_processo, orgao, regime_legal, objeto, empresa,
          contrato, valor, resultado, documentos_utilizados, fluxo_tramitacao,
-         observacoes, data_conclusao, agora()),
+         observacoes, data_conclusao, agora(), unidade_participante),
     )
     conn.commit()
     conn.close()
 
 
+def atualizar_caso_sucesso(
+    numero_processo: str,
+    tipo_processo: str = "",
+    orgao: str = "",
+    unidade_participante: str = "",
+    regime_legal: str = "",
+    objeto: str = "",
+    resultado: str = "CONCLUIDO_COM_EXITO",
+    documentos_utilizados: str = "",
+    fluxo_tramitacao: str = "",
+    observacoes: str = "",
+    data_conclusao: str = "",
+) -> int:
+    """Atualiza a situação e o fluxo de um caso já cadastrado, sem duplicá-lo."""
+    conn = conectar()
+    cur = conn.cursor()
+    cur.execute(
+        """UPDATE casos_sucesso SET
+            tipo_processo = ?, orgao = ?, unidade_participante = ?, regime_legal = ?,
+            objeto = ?, resultado = ?, documentos_utilizados = ?,
+            fluxo_tramitacao = ?, observacoes = ?, data_conclusao = ?,
+            data_registro = ?
+        WHERE numero_processo = ?""",
+        (
+            tipo_processo,
+            orgao,
+            unidade_participante,
+            regime_legal,
+            objeto,
+            resultado,
+            documentos_utilizados,
+            fluxo_tramitacao,
+            observacoes,
+            data_conclusao,
+            agora(),
+            numero_processo,
+        ),
+    )
+    atualizados = cur.rowcount
+    conn.commit()
+    conn.close()
+    return atualizados
+
+
 def listar_casos_sucesso(tipo_processo: Optional[str] = None, orgao: Optional[str] = None) -> List[Dict[str, Any]]:
-    """Lista casos de sucesso filtrados opcionalmente por tipo e órgão."""
+    """Lista casos de referência filtrados opcionalmente por tipo e órgão."""
     conn = conectar()
     cur = conn.cursor()
 
@@ -1426,7 +1569,7 @@ def listar_casos_sucesso(tipo_processo: Optional[str] = None, orgao: Optional[st
         sql += " AND orgao LIKE ?"
         params.append(f"%{orgao.strip()}%")
 
-    sql += " ORDER BY data_conclusao DESC, id DESC"
+    sql += " ORDER BY data_registro DESC, id DESC"
     cur.execute(sql, params)
     dados = [dict(r) for r in cur.fetchall()]
     conn.close()

@@ -2,9 +2,508 @@
 # Motor de Orientação Processual e Ações Acertadas para o SEI-RN
 # Especializado em SEAD-RN e SESAP-RN (Leis 14.133/2021 e 8.666/1993)
 
+import re
+import unicodedata
+from collections import Counter
 from typing import Dict, List, Any, Optional
+from banco import listar_casos_sucesso
 from workflow_engine import proxima_unidade_sugerida, determinar_fluxo
 from modelos_sei import CATALOGO_MODELOS, gerar_minuta_customizada
+
+
+UNIDADE_REFERENCIA = "COADI-SPI-GAEB"
+
+_STOPWORDS_OBJETO = {
+    "para", "com", "por", "das", "dos", "uma", "que", "seu", "sua", "nos",
+    "nas", "entre", "sobre", "atraves", "relativo", "relativa", "referente",
+    "servico", "servicos", "processo", "administrativo", "administrativa",
+}
+
+
+def _normalizar_texto_historico(texto: Any) -> str:
+    sem_acentos = unicodedata.normalize("NFKD", str(texto or ""))
+    sem_acentos = "".join(
+        caractere for caractere in sem_acentos
+        if not unicodedata.combining(caractere)
+    )
+    return re.sub(r"[^a-z0-9]+", " ", sem_acentos.lower()).strip()
+
+
+def _tokens_objeto(texto: Any) -> set:
+    return {
+        token
+        for token in _normalizar_texto_historico(texto).split()
+        if len(token) >= 3 and token not in _STOPWORDS_OBJETO
+    }
+
+
+def _similaridade_objeto(atual: Any, historico: Any) -> Optional[float]:
+    tokens_atuais = _tokens_objeto(atual)
+    tokens_historicos = _tokens_objeto(historico)
+    if not tokens_atuais or not tokens_historicos:
+        return None
+    return len(tokens_atuais & tokens_historicos) / len(tokens_atuais | tokens_historicos)
+
+
+def _orgao_historico(orgao: Any) -> str:
+    normalizado = _normalizar_texto_historico(orgao)
+    if "sesap" in normalizado:
+        return "sesap"
+    if "sead" in normalizado:
+        return "sead"
+    return normalizado
+
+
+def caso_tramitou_pela_unidade(
+    caso: Dict[str, Any],
+    unidade: str = UNIDADE_REFERENCIA,
+) -> bool:
+    unidade_normalizada = _normalizar_texto_historico(unidade)
+    unidade_registrada = _normalizar_texto_historico(
+        caso.get("unidade_participante")
+    )
+    if unidade_registrada == unidade_normalizada:
+        return True
+    fluxo_normalizado = _normalizar_texto_historico(
+        caso.get("fluxo_tramitacao")
+    )
+    return f" {unidade_normalizada} " in f" {fluxo_normalizado} "
+
+
+def _regimes_historicos(regime: Any) -> set:
+    normalizado = _normalizar_texto_historico(regime)
+    regimes = set()
+    if "8 666" in normalizado or "8666" in normalizado:
+        regimes.add("8666")
+    if "14 133" in normalizado or "14133" in normalizado:
+        regimes.add("14133")
+    return regimes
+
+
+def _separar_etapas_historicas(fluxo: Any) -> List[str]:
+    partes = re.split(r"\r?\n|->|→|;|\||\s>\s", str(fluxo or ""))
+    etapas = []
+    for parte in partes:
+        etapa = re.sub(r"^\s*\d+\s*[.)º-]\s*", "", parte).strip(" \t-–")
+        if etapa and etapa not in etapas:
+            etapas.append(etapa)
+    return etapas
+
+
+def _pedido_por_etapa(destino: str, tipo: str, tema: str) -> Dict[str, str]:
+    unidade = _normalizar_texto_historico(destino)
+    tipo_normalizado = (tipo or "GERAL").upper()
+    assunto = (tema or "").strip() or "o objeto e a providência descritos nos autos"
+    referencia = (
+        "Indicar no despacho os IDs SEI e documentos específicos que sustentam "
+        "a solicitação; não pedir peça já existente nos autos."
+    )
+
+    if any(palavra in unidade for palavra in ("jurid", "pge", "procuradoria")):
+        logica = "Submeter questão jurídica delimitada, quando a manifestação for exigida."
+        pedido = (
+            f"Solicita-se análise dos quesitos jurídicos pertinentes a {assunto}, "
+            "com identificação do regime aplicável, dos fundamentos e das providências "
+            "cabíveis, sem substituir a manifestação da unidade competente."
+        )
+    elif any(palavra in unidade for palavra in (
+        "finance", "cofin", "sof", "scon", "fes", "orcamento", "liquidacao", "pagamento"
+    )):
+        logica = "Conferir a etapa orçamentária/financeira sem presumir liquidação ou pagamento."
+        pedido = (
+            "Solicita-se verificar, conforme a fase e as regras aplicáveis, a disponibilidade "
+            "orçamentária, o saldo do empenho e/ou os requisitos da liquidação; informar "
+            "pendências e documentos faltantes, sem declarar pagamento não comprovado."
+        )
+    elif any(palavra in unidade for palavra in (
+        "compra", "compras", "licit", "cpl", "s gl", "sgl", "comat", "ccomp", "arp"
+    )):
+        logica = "Verificar a instrução e a etapa de contratação segundo o regime do processo."
+        pedido = (
+            f"Solicita-se avaliar a instrução de {assunto}, indicar as providências da etapa "
+            "de contratação e apontar somente os documentos ou ajustes efetivamente "
+            "necessários, conforme o regime e as normas vigentes."
+        )
+    elif any(palavra in unidade for palavra in (
+        "gabinete", "ordenador", "secretario", "autoridade", "homologacao", "autorizacao"
+    )):
+        logica = "Submeter à autoridade competente para decisão, se a instrução e a alçada permitirem."
+        pedido = (
+            "Submetem-se os autos à apreciação da autoridade competente para decisão "
+            "expressa sobre a providência solicitada, com indicação do fundamento e "
+            "observância da alçada aplicável."
+        )
+    elif any(palavra in unidade for palavra in (
+        "contrato", "copcon", "sgc", "gestor", "formalizacao"
+    )):
+        logica = "Conferir o instrumento contratual, a vigência e a providência administrativa."
+        pedido = (
+            f"Solicita-se conferir o contrato e a documentação relativa a {assunto}, "
+            "informando a situação da vigência, a cláusula e o instrumento cabíveis, "
+            "bem como eventuais pendências para a etapa seguinte."
+        )
+    elif any(palavra in unidade for palavra in (
+        "fiscal", "engenharia", "seeng", "tecnica", "tecnico", "demandante", "spi"
+    )):
+        if tipo_normalizado in ("MEDICAO", "OBRA"):
+            pedido = (
+                f"Solicita-se manifestação técnica sobre {assunto}, com conferência do "
+                "período, quantitativos, execução e valores apresentados; registrar "
+                "divergências e os IDs SEI que comprovam cada conclusão."
+            )
+        else:
+            pedido = (
+                f"Solicita-se manifestação técnica sobre {assunto}, respondendo aos pontos "
+                "pendentes, indicando a solução recomendada e os documentos-fonte "
+                "pertinentes."
+            )
+        logica = "Validar tecnicamente os fatos e responder às pendências antes do encaminhamento."
+    else:
+        logica = "Pedir à unidade que atue dentro de sua competência e esclareça a próxima providência."
+        pedido = (
+            f"Solicita-se analisar {assunto} no âmbito da competência dessa unidade, "
+            "informar a providência cabível e apontar, de forma específica, eventual "
+            "documentação faltante e a unidade responsável pela etapa seguinte."
+        )
+
+    return {
+        "logica": logica,
+        "pedido": f"{pedido} {referencia}",
+    }
+
+
+def _lista_texto(valor: Any) -> List[str]:
+    if isinstance(valor, str):
+        return [item.strip() for item in valor.split(",") if item.strip()]
+    if isinstance(valor, (list, tuple, set)):
+        return [str(item).strip() for item in valor if str(item).strip()]
+    return []
+
+
+def _minuta_encaminhamento_etapa(
+    dados_processo: Dict[str, Any],
+    etapa: Dict[str, Any],
+) -> str:
+    numero = (
+        dados_processo.get("numero")
+        or dados_processo.get("numero_processo")
+        or "[NÚMERO DO PROCESSO — CONFERIR]"
+    )
+    objeto = (
+        dados_processo.get("tema")
+        or dados_processo.get("objeto")
+        or "[ASSUNTO — DESCREVER CONFORME DOCUMENTO DE ORIGEM]"
+    )
+    contratos = _lista_texto(dados_processo.get("contratos"))
+    documentos = dados_processo.get("documentos_sei") or []
+    referencias = []
+    ids_documentos = set()
+    if isinstance(documentos, list):
+        for documento in documentos:
+            if not isinstance(documento, dict) or not documento.get("id_documento"):
+                continue
+            identificador = str(documento["id_documento"])
+            ids_documentos.add(identificador)
+            titulo = documento.get("nome") or "Documento sem título"
+            processo_documento = documento.get("processo")
+            processo_ref = (
+                f" (processo {processo_documento})"
+                if processo_documento and processo_documento != numero
+                else ""
+            )
+            referencias.append(
+                f"- {titulo} — Doc. SEI nº {identificador}{processo_ref}"
+            )
+    for identificador in _lista_texto(dados_processo.get("ids_documentos")):
+        if identificador not in ids_documentos:
+            referencias.append(
+                f"- ID SEI nº {identificador} (tipo e pertinência a conferir)"
+            )
+    referencias_texto = "\n".join(referencias) or (
+        "- Nenhum ID identificado automaticamente; conferir a árvore do processo."
+    )
+    contratos_texto = ", ".join(contratos) or (
+        "Não identificado automaticamente; conferir o instrumento nos autos."
+    )
+    regime = dados_processo.get("regime_legal") or "Não identificado automaticamente; conferir nos autos."
+    if isinstance(regime, dict):
+        regime = regime.get("regime") or "Não identificado automaticamente; conferir nos autos."
+    relacionados = _lista_texto(dados_processo.get("processos_relacionados"))
+    relacionados_texto = ", ".join(relacionados) or "Nenhum confirmado na leitura automática."
+    destino = etapa["destino"]
+    return (
+        "RASCUNHO PARA REVISÃO — confirme os dados, a competência e o destinatário no SEI "
+        "antes de assinar ou tramitar.\n\n"
+        "DESPACHO DE ENCAMINHAMENTO\n"
+        f"Processo SEI nº: {numero}\n"
+        f"Unidade/perfil funcional sugerido: {destino}\n"
+        "Responsável nominal: não identificado automaticamente; selecionar no cadastro vigente do SEI.\n"
+        f"Assunto: {objeto}\n"
+        f"Contrato(s): {contratos_texto}\n"
+        f"Regime informado: {regime}\n"
+        f"Processos relacionados confirmados: {relacionados_texto}\n"
+        "Documentos/IDs localizados (conferir pertinência):\n"
+        f"{referencias_texto}\n\n"
+        "À unidade destinatária,\n\n"
+        f"Encaminham-se os autos para análise de {objeto} e para a seguinte providência:\n"
+        f"{etapa['pedido']}\n\n"
+        "Após manifestação, indicar as providências subsequentes e devolver os autos à unidade "
+        "de origem, se cabível.\n\n"
+        "[Local e data]\n"
+        "[Nome, cargo/função e matrícula do responsável pela elaboração]"
+    )
+
+
+def _anexar_minutas_por_etapa(
+    fluxo_historico: Dict[str, Any],
+    dados_processo: Dict[str, Any],
+) -> None:
+    for etapa in fluxo_historico.get("etapas", []):
+        etapa["responsavel_nominal"] = (
+            "Não identificado automaticamente; selecionar no cadastro vigente do SEI."
+        )
+        etapa["minuta"] = _minuta_encaminhamento_etapa(dados_processo, etapa)
+
+
+def montar_fluxo_com_precedentes(
+    tipo: str,
+    orgao: str,
+    regime: Any = "",
+    objeto: str = "",
+) -> Dict[str, Any]:
+    """Compara somente casos explicitamente concluídos com êxito e fluxo registrado."""
+    fluxo_base = determinar_fluxo(tipo, orgao).get("etapas", [])
+    tipo_atual = _normalizar_texto_historico(tipo).replace(" ", "")
+    orgao_atual = _orgao_historico(orgao)
+    regimes_atuais = _regimes_historicos(regime)
+    if tipo_atual in ("", "geral") or orgao_atual not in ("sesap", "sead"):
+        return {
+            "fonte": (
+                "Não há tipo de processo e órgão identificados com precisão suficiente "
+                "para comparar precedentes; mantido o fluxo de referência do aplicativo."
+            ),
+            "decisao_historico": "referência do aplicativo",
+            "etapas": [
+                {
+                    "ordem": indice,
+                    "destino": destino,
+                    **_pedido_por_etapa(destino, tipo, objeto),
+                    "referencia": "Fluxo cadastrado no aplicativo; confirmar a unidade e a competência no SEI.",
+                }
+                for indice, destino in enumerate(fluxo_base, 1)
+            ],
+            "precedentes": [],
+            "fluxos_provisorios": [],
+        }
+    candidatos = []
+    fluxos_provisorios = []
+    processos_avaliados = set()
+
+    for caso in listar_casos_sucesso():
+        numero_caso = str(caso.get("numero_processo") or "").strip()
+        if numero_caso and numero_caso in processos_avaliados:
+            continue
+        if numero_caso:
+            processos_avaliados.add(numero_caso)
+        resultado = _normalizar_texto_historico(caso.get("resultado")).replace(" ", "")
+        sucesso_confirmado = resultado in {"concluidocomexito", "concluidoexito"}
+        referencia_concluida = resultado in {
+            "concluidoreferencia",
+            "concluido",
+            "concluidosemclassificacao",
+        }
+        em_andamento = resultado in {"emandamento", "emcurso"}
+        if sucesso_confirmado:
+            situacao = "Concluído com êxito — referência confirmada pela unidade"
+        elif referencia_concluida:
+            situacao = "Concluído — referência histórica; resultado não classificado"
+        elif em_andamento:
+            situacao = "Em andamento — fluxo provisório"
+        else:
+            continue
+        if not caso_tramitou_pela_unidade(caso):
+            continue
+        if _normalizar_texto_historico(caso.get("tipo_processo")).replace(" ", "") != tipo_atual:
+            continue
+        if _orgao_historico(caso.get("orgao")) != orgao_atual:
+            continue
+
+        regimes_caso = _regimes_historicos(caso.get("regime_legal"))
+        if regimes_atuais and regimes_caso and not regimes_atuais.intersection(regimes_caso):
+            continue
+
+        objeto_historico = caso.get("objeto") or ""
+        similaridade = _similaridade_objeto(objeto, objeto_historico)
+        if similaridade is None or similaridade < 0.2:
+            continue
+
+        etapas = _separar_etapas_historicas(caso.get("fluxo_tramitacao"))
+        if not etapas:
+            continue
+
+        pontuacao = 70
+        if regimes_atuais and regimes_caso and regimes_atuais == regimes_caso:
+            pontuacao += 20
+        pontuacao += round(similaridade * 10)
+        candidato = {
+            "numero_processo": caso.get("numero_processo") or "Processo não identificado",
+            "objeto": objeto_historico or "Objeto não informado",
+            "tipo_processo": caso.get("tipo_processo") or tipo,
+            "regime_legal": caso.get("regime_legal") or "Não informado",
+            "data_conclusao": caso.get("data_conclusao") or "",
+            "data_registro": caso.get("data_registro") or "",
+            "fluxo_tramitacao": caso.get("fluxo_tramitacao") or "",
+            "etapas": etapas,
+            "documentos_utilizados": caso.get("documentos_utilizados") or "",
+            "similaridade": round(similaridade * 100),
+            "_pontuacao": pontuacao,
+            "situacao": situacao,
+            "unidade_participante": caso.get("unidade_participante") or UNIDADE_REFERENCIA,
+            "sucesso_confirmado": sucesso_confirmado,
+        }
+        if sucesso_confirmado or referencia_concluida:
+            candidatos.append(candidato)
+        else:
+            fluxos_provisorios.append(candidato)
+
+    ordenar_casos = lambda caso: (
+        caso["_pontuacao"],
+        caso["data_conclusao"] or caso["data_registro"],
+    )
+    candidatos.sort(key=ordenar_casos, reverse=True)
+    fluxos_provisorios.sort(key=ordenar_casos, reverse=True)
+    rotas = Counter(
+        tuple(_normalizar_texto_historico(etapa) for etapa in caso["etapas"])
+        for caso in candidatos
+    )
+    fluxo_repetido = None
+    rota_repetida = None
+    if rotas:
+        rota, ocorrencias = rotas.most_common(1)[0]
+        rotas_lideres = [itens for itens, total in rotas.items() if total == ocorrencias]
+        if ocorrencias >= 2 and len(rotas_lideres) == 1:
+            rota_repetida = rota
+            fluxo_repetido = next(
+                caso["etapas"] for caso in candidatos
+                if tuple(_normalizar_texto_historico(etapa) for etapa in caso["etapas"]) == rota
+            )
+
+    casos_exibidos = candidatos[:3]
+    if rota_repetida:
+        casos_exibidos = [
+            caso for caso in candidatos
+            if tuple(_normalizar_texto_historico(etapa) for etapa in caso["etapas"])
+            == rota_repetida
+        ][:3]
+
+    if fluxo_repetido:
+        etapas_fluxo = fluxo_repetido
+        casos_da_rota = [
+            caso for caso in candidatos
+            if tuple(_normalizar_texto_historico(etapa) for etapa in caso["etapas"])
+            == rota_repetida
+        ]
+        if all(caso["sucesso_confirmado"] for caso in casos_da_rota):
+            qualificacao = "casos concluídos com êxito"
+        else:
+            qualificacao = "casos concluídos e confirmados como referências históricas"
+        fonte = (
+            f"Fluxo recorrente em {rotas[rota_repetida]} {qualificacao} que tramitaram "
+            f"pela {UNIDADE_REFERENCIA}."
+        )
+        decisao_historico = "fluxo recorrente da unidade"
+    elif len(candidatos) == 1:
+        etapas_fluxo = candidatos[0]["etapas"]
+        if candidatos[0]["sucesso_confirmado"]:
+            descricao_caso = "caso real concluído com êxito"
+        else:
+            descricao_caso = "caso real concluído, com resultado não classificado"
+        fonte = (
+            f"Fluxo de um {descricao_caso} que tramitou pela {UNIDADE_REFERENCIA}. "
+            "É uma referência histórica da unidade, não um padrão recorrente."
+        )
+        decisao_historico = "referência de caso real da unidade"
+    else:
+        etapas_fluxo = fluxo_base
+        fonte = (
+            "Fluxo de referência cadastrado no aplicativo; não há evidência suficiente "
+            "para selecionar uma rota histórica única da unidade."
+        )
+        decisao_historico = "referência do aplicativo"
+        if candidatos:
+            fonte += " Os casos concluídos disponíveis são mostrados para comparação."
+        else:
+            fonte += (
+                f" Nenhum caso concluído semelhante que tenha tramitado pela "
+                f"{UNIDADE_REFERENCIA} foi encontrado."
+            )
+    if fluxos_provisorios:
+        fonte += (
+            f" Há {len(fluxos_provisorios)} processo(s) semelhante(s) em andamento que "
+            f"tramitaram pela {UNIDADE_REFERENCIA}; seus fluxos são exibidos como "
+            "referências provisórias e não definem a rota."
+        )
+
+    numeros_precedentes = [caso["numero_processo"] for caso in casos_exibidos]
+    etapas_orientadas = []
+    for indice, destino in enumerate(etapas_fluxo, 1):
+        pedido = _pedido_por_etapa(destino, tipo, objeto)
+        etapas_orientadas.append({
+            "ordem": indice,
+            "destino": destino,
+            "logica": pedido["logica"],
+            "pedido": pedido["pedido"],
+            "referencia": (
+                "Rota repetida nos precedentes: " + ", ".join(numeros_precedentes)
+                if decisao_historico == "fluxo recorrente da unidade"
+                else (
+                    "Caso real da unidade usado como referência, sem recorrência: "
+                    + ", ".join(numeros_precedentes)
+                    if decisao_historico == "referência de caso real da unidade"
+                    else (
+                        "Fluxo de referência do aplicativo; os casos em andamento da unidade "
+                        "são apenas comparativos provisórios."
+                        if fluxos_provisorios
+                        else "Fluxo cadastrado no aplicativo; confirmar a unidade e a competência no SEI."
+                    )
+                )
+            ),
+        })
+
+    return {
+        "fonte": fonte,
+        "decisao_historico": decisao_historico,
+        "etapas": etapas_orientadas,
+        "precedentes": [
+            {
+                "numero_processo": caso["numero_processo"],
+                "objeto": caso["objeto"],
+                "tipo_processo": caso["tipo_processo"],
+                "regime_legal": caso["regime_legal"],
+                "data_conclusao": caso["data_conclusao"],
+                "similaridade": caso["similaridade"],
+                "fluxo_tramitacao": caso["fluxo_tramitacao"],
+                "documentos_utilizados": caso["documentos_utilizados"],
+                "situacao": caso["situacao"],
+                "unidade_participante": caso["unidade_participante"],
+            }
+            for caso in casos_exibidos
+        ],
+        "fluxos_provisorios": [
+            {
+                "numero_processo": caso["numero_processo"],
+                "objeto": caso["objeto"],
+                "tipo_processo": caso["tipo_processo"],
+                "regime_legal": caso["regime_legal"],
+                "similaridade": caso["similaridade"],
+                "fluxo_tramitacao": caso["fluxo_tramitacao"],
+                "documentos_utilizados": caso["documentos_utilizados"],
+                "situacao": caso["situacao"],
+                "unidade_participante": caso["unidade_participante"],
+            }
+            for caso in fluxos_provisorios[:3]
+        ],
+    }
 
 
 # ==============================================================================
@@ -45,6 +544,13 @@ def diagnosticar_e_orientar(dados_processo: Dict[str, Any]) -> Dict[str, Any]:
 
     # Determinar unidade de destino padrão
     destino_padrao = proxima_unidade_sugerida(tipo, orgao)
+    fluxo_historico = montar_fluxo_com_precedentes(
+        tipo=tipo,
+        orgao=orgao,
+        regime=regime_str,
+        objeto=proc.get("tema") or proc.get("objeto") or "",
+    )
+    _anexar_minutas_por_etapa(fluxo_historico, proc)
 
     # Gerar leque de opções acertadas conforme o tipo de processo
     opcoes = _gerar_opcoes_por_tipo(
@@ -93,6 +599,7 @@ def diagnosticar_e_orientar(dados_processo: Dict[str, Any]) -> Dict[str, Any]:
         "unidade_destino": opcao_recomendada["unidade_destino"],
         "tipo_documento_sei": opcao_recomendada["documento_sei"],
         "urgencia": opcao_recomendada["urgencia"],
+        "fluxo_historico": fluxo_historico,
     }
 
 

@@ -3,9 +3,9 @@
 
 import re
 import time
-from urllib.parse import urljoin
+from urllib.parse import parse_qs, urljoin, urlparse
 from pathlib import Path
-from typing import Dict, Any, Optional, List
+from typing import Dict, Any, Optional, List, Callable
 
 from selenium import webdriver
 from selenium.webdriver.common.by import By
@@ -20,7 +20,12 @@ try:
 except ImportError:
     from PyPDF2 import PdfReader
 
-from banco import inicializar, ja_analisado
+from banco import (
+    atualizar_leitura_processo_sei,
+    inicializar,
+    ja_analisado,
+    salvar_indice_processo_sei,
+)
 from analisador_sei import analisar
 from utils import extrair_numero_processo, normalizar_processo
 from processos_relacionados import localizar_relacionados
@@ -33,6 +38,24 @@ PASTA_PDF = BASE_DIR / "pdfs_processos"
 PASTA_PDF.mkdir(parents=True, exist_ok=True)
 
 URL_SEI = "https://sei.rn.gov.br/sei/"
+
+
+def _id_procedimento_url(url: str) -> str:
+    """Extrai o ID interno do procedimento de uma URL SEI."""
+    match = re.search(r"[?&]id_procedimento=(\d+)", url or "")
+    return match.group(1) if match else ""
+
+
+def _aba_corresponde_processo(
+    aba: Dict[str, str],
+    numero: str = "",
+    id_procedimento: str = "",
+) -> bool:
+    """Confirma se uma aba SEI corresponde a um processo relacionado identificado."""
+    if numero and aba.get("numero"):
+        if normalizar_processo(numero) == normalizar_processo(aba["numero"]):
+            return True
+    return bool(id_procedimento and aba.get("id_procedimento") == id_procedimento)
 
 
 # ==============================================================================
@@ -79,6 +102,9 @@ class GerenciadorSEI:
         opts = webdriver.ChromeOptions()
         opts.add_argument("--start-maximized")
         opts.add_argument("--disable-blink-features=AutomationControlled")
+        opts.add_argument("--disable-background-timer-throttling")
+        opts.add_argument("--disable-renderer-backgrounding")
+        opts.add_argument("--disable-backgrounding-occluded-windows")
         prefs = {
             "credentials_enable_service": False,
             "profile.password_manager_enabled": False,
@@ -94,6 +120,288 @@ class GerenciadorSEI:
         self.driver.get(URL_SEI)
         self.status = "AGUARDANDO_LOGIN"
         return self.driver
+
+    def indexar_processos_lista_atual(self) -> Dict[str, Any]:
+        """Indexa apenas os processos visíveis na lista atual do Controle de Processos."""
+        if not self.esta_conectado():
+            return {
+                "sucesso": False,
+                "mensagem": "Conecte-se ao SEI pelo Chrome controlado pelo robô.",
+            }
+
+        driver = self.driver
+        url_lista = driver.current_url or ""
+        parametros = parse_qs(urlparse(url_lista).query)
+        if (urlparse(url_lista).hostname or "").lower() != "sei.rn.gov.br":
+            return {
+                "sucesso": False,
+                "mensagem": "Abra a lista do SEI-RN no Chrome controlado pelo robô.",
+            }
+        texto_tela = driver.find_element(By.TAG_NAME, "body").text or ""
+        acao = (parametros.get("acao") or [""])[0]
+        eh_controle = acao == "procedimento_controlar" or (
+            "Processos recebidos" in texto_tela
+            and "Processos gerados" in texto_tela
+        )
+        if not eh_controle:
+            return {
+                "sucesso": False,
+                "mensagem": (
+                    "A tela do Chrome controlado pelo robô não parece ser a lista "
+                    "Controle de Processos. Abra essa lista no Chrome do robô."
+                ),
+            }
+
+        marcadores = (
+            "Processos recebidos",
+            "Processos gerados",
+            "Atribuídos a mim",
+            "Visualização detalhada",
+            "Ver por marcadores",
+            "Ver por tipo",
+            "Ver por prioridade",
+        )
+        secoes = [marcador for marcador in marcadores if marcador in texto_tela]
+        titulo = driver.title or "Controle de Processos"
+        lista_origem = f"{titulo} — {'; '.join(secoes)}".strip(" —")
+        encontrados = {}
+        erros = []
+
+        for elemento in driver.find_elements(By.TAG_NAME, "a"):
+            href = elemento.get_attribute("href") or ""
+            url_processo = urljoin(url_lista, href) if href else ""
+            id_procedimento = _id_procedimento_url(url_processo)
+            onclick = elemento.get_attribute("onclick") or ""
+            if not id_procedimento:
+                match_id = re.search(
+                    r"id_procedimento[^0-9]{0,20}(\d+)",
+                    onclick,
+                    re.IGNORECASE,
+                )
+                id_procedimento = match_id.group(1) if match_id else ""
+            if not id_procedimento:
+                continue
+            host = (urlparse(url_processo).hostname or "").lower()
+            if host and host != "sei.rn.gov.br":
+                continue
+            if not host:
+                url_processo = (
+                    f"{URL_SEI}controlador.php?acao=procedimento_trabalhar"
+                    f"&id_procedimento={id_procedimento}"
+                )
+
+            texto_linha = elemento.text or ""
+            try:
+                linhas = elemento.find_elements(By.XPATH, "./ancestor::tr[1]")
+                if linhas and linhas[0].text:
+                    texto_linha = linhas[0].text
+            except WebDriverException as erro:
+                erros.append(
+                    f"Não foi possível ler a linha do procedimento {id_procedimento}: {erro}"
+                )
+            numero = extrair_numero_processo(texto_linha) or ""
+            encontrados.setdefault(
+                id_procedimento,
+                {
+                    "id_procedimento": id_procedimento,
+                    "numero_processo": numero,
+                    "url": url_processo,
+                },
+            )
+
+        registros = list(encontrados.values())
+        for registro in registros:
+            salvar_indice_processo_sei(
+                id_procedimento=registro["id_procedimento"],
+                numero_processo=registro["numero_processo"],
+                lista_origem=lista_origem,
+            )
+
+        return {
+            "sucesso": True,
+            "lista_origem": lista_origem,
+            "processos": registros,
+            "quantidade": len(registros),
+            "sem_numero": sum(not registro["numero_processo"] for registro in registros),
+            "erros": erros,
+        }
+
+    def ler_processos_lista_atual(
+        self,
+        progresso: Optional[Callable[[int, int, Dict[str, Any]], None]] = None,
+    ) -> Dict[str, Any]:
+        """Lê os processos da lista atual e sinaliza cobertura incompleta."""
+        inventario = self.indexar_processos_lista_atual()
+        if not inventario.get("sucesso"):
+            return inventario
+        registros = inventario["processos"]
+        if not registros:
+            return {
+                **inventario,
+                "sucesso": False,
+                "mensagem": "Nenhum link de processo foi encontrado na lista carregada.",
+                "resultados": [],
+            }
+
+        driver = self.driver
+        url_lista = driver.current_url
+        resultados = []
+        falhas = []
+        try:
+            for indice, registro in enumerate(registros, 1):
+                url_processo = registro["url"]
+                resultado = {
+                    "numero_processo": registro["numero_processo"],
+                    "id_procedimento": registro["id_procedimento"],
+                    "sucesso": False,
+                    "mensagem": "",
+                    "documentos_lidos": 0,
+                    "documentos_identificados": 0,
+                    "falhas_leitura": [],
+                }
+                try:
+                    driver.get(url_processo)
+                    WebDriverWait(driver, 15).until(
+                        EC.presence_of_element_located((By.TAG_NAME, "body"))
+                    )
+                    leitura = self.capturar_processo_tela_atual(
+                        permitir_ia_externa=False,
+                        pesquisar_fontes_oficiais=False,
+                        ler_abas_relacionadas=False,
+                    )
+                    escopo = leitura.get("escopo_leitura") or {}
+                    analise = leitura.get("analise") or {}
+                    orientacao = analise.get("orientacao") or {}
+                    ia_resultado = analise.get("ia") or {}
+                    acao = orientacao.get("acao_recomendada") or {}
+                    resultado["documentos_lidos"] = escopo.get("documentos_lidos", 0)
+                    resultado["documentos_identificados"] = escopo.get(
+                        "documentos_identificados", 0
+                    )
+                    resultado["falhas_leitura"] = (
+                        escopo.get("falhas_leitura")
+                        or leitura.get("falhas_leitura")
+                        or []
+                    )
+                    resultado["sucesso"] = bool(
+                        leitura.get("sucesso")
+                        and escopo.get("sem_falhas_detectadas")
+                    )
+                    resultado["mensagem"] = leitura.get("mensagem", "")
+                    resultado["numero_processo"] = (
+                        leitura.get("processo") or resultado["numero_processo"]
+                    )
+                    resultado["resumo"] = ia_resultado.get("resumo") or (
+                        "A análise não gerou resumo; confira os documentos do processo."
+                    )
+                    resultado["contexto_modelo"] = ia_resultado.get(
+                        "contexto_modelo", {}
+                    )
+                    resultado["cobertura_leitura"] = ia_resultado.get(
+                        "cobertura_leitura", {}
+                    )
+                    resultado["proxima_acao"] = (
+                        acao.get("descricao")
+                        or ia_resultado.get("proximos_passos")
+                        or "Providência não identificada automaticamente; revisar os autos."
+                    )
+                    resultado["destino_sugerido"] = (
+                        orientacao.get("unidade_destino")
+                        or analise.get("unidade_destino")
+                        or "Destino não identificado; confirmar competência no SEI-RN."
+                    )
+                    if not resultado["sucesso"]:
+                        if not resultado["falhas_leitura"]:
+                            resultado["falhas_leitura"] = [
+                                resultado["mensagem"] or "Leitura integral não confirmada."
+                            ]
+                        motivo = "; ".join(resultado["falhas_leitura"])
+                        falhas.append(
+                            f"{registro['numero_processo'] or registro['id_procedimento']}: {motivo}"
+                        )
+                except WebDriverException as erro:
+                    resultado["mensagem"] = f"Falha de navegação/leitura: {erro}"
+                    resultado["falhas_leitura"] = [resultado["mensagem"]]
+                    falhas.append(
+                        f"{registro['numero_processo'] or registro['id_procedimento']}: "
+                        f"{resultado['mensagem']}"
+                    )
+
+                try:
+                    driver.get(url_lista)
+                    WebDriverWait(driver, 15).until(
+                        EC.presence_of_element_located((By.TAG_NAME, "body"))
+                    )
+                except WebDriverException as erro:
+                    resultado["sucesso"] = False
+                    resultado["mensagem"] = (
+                        f"{resultado['mensagem']} Falha ao retornar à lista: {erro}"
+                    ).strip()
+                    resultado["falhas_leitura"].append(
+                        f"Não foi possível restaurar a lista: {erro}"
+                    )
+                    falhas.append(
+                        f"Não foi possível restaurar a lista do Controle de Processos: {erro}"
+                    )
+                    resultados.append(resultado)
+                    atualizar_leitura_processo_sei(
+                        id_procedimento=registro["id_procedimento"],
+                        lista_origem=inventario["lista_origem"],
+                        status_leitura="PARCIAL",
+                        documentos_identificados=resultado["documentos_identificados"],
+                        documentos_lidos=resultado["documentos_lidos"],
+                        erro_leitura="; ".join(resultado["falhas_leitura"]),
+                    )
+                    if progresso:
+                        progresso(indice, len(registros), resultado)
+                    break
+
+                atualizar_leitura_processo_sei(
+                    id_procedimento=registro["id_procedimento"],
+                    lista_origem=inventario["lista_origem"],
+                    status_leitura=(
+                        "INTEGRAL"
+                        if resultado["sucesso"]
+                        else "PARCIAL"
+                        if resultado["documentos_lidos"]
+                        else "FALHA"
+                    ),
+                    documentos_identificados=resultado["documentos_identificados"],
+                    documentos_lidos=resultado["documentos_lidos"],
+                    erro_leitura="; ".join(resultado["falhas_leitura"]),
+                )
+                resultados.append(resultado)
+                if progresso:
+                    progresso(indice, len(registros), resultado)
+        finally:
+            try:
+                if driver.current_url != url_lista:
+                    driver.get(url_lista)
+            except WebDriverException as erro:
+                falhas.append(
+                    f"Não foi possível confirmar o retorno à lista do SEI-RN: {erro}"
+                )
+
+        total_sucesso = sum(item["sucesso"] for item in resultados)
+        houve_erro_indexacao = bool(inventario.get("erros"))
+        return {
+            **inventario,
+            "resultados": resultados,
+            "lidos_com_sucesso": total_sucesso,
+            "falhas_leitura": falhas,
+            "sucesso": (
+                len(resultados) == len(registros)
+                and not falhas
+                and not houve_erro_indexacao
+            ),
+            "mensagem": (
+                f"Leitura integral confirmada em {total_sucesso} de {len(registros)} "
+                f"processo(s) identificados; "
+                f"{sum(item['documentos_lidos'] for item in resultados)} documento(s) "
+                "tiveram texto extraído. Confira lacunas, destino sugerido e próxima "
+                "ação antes de tramitar."
+            ),
+        }
 
     def fechar_navegador(self):
         """Fecha o navegador e limpa a sessão."""
@@ -124,11 +432,13 @@ class GerenciadorSEI:
     def capturar_processo_tela_atual(
         self,
         permitir_ia_externa: bool = False,
+        pesquisar_fontes_oficiais: bool = False,
+        ler_abas_relacionadas: bool = False,
     ) -> Dict[str, Any]:
         """
-        LÊ O PROCESSO QUE ESTÁ ABERTO NA TELA DO CHROME PELO USUÁRIO.
-        Nunca fecha nem navega para fora da tela do usuário.
-        Extrai o número, todos os documentos da árvore, textos dos despachos e analisa!
+        Lê o processo aberto na janela Selenium e seus documentos acessíveis.
+        Processos vinculados podem ser abertos temporariamente em abas próprias;
+        nenhuma ação de edição, assinatura ou tramitação é executada.
         """
         if not self.esta_conectado():
             return {"sucesso": False, "mensagem": "O navegador Chrome não está aberto. Clique em 'Conectar ao SEI' primeiro."}
@@ -146,6 +456,30 @@ class GerenciadorSEI:
                 }
 
             janela_origem = driver.current_window_handle
+            abas_sei_iniciais = []
+            falhas_leitura = []
+            if ler_abas_relacionadas:
+                for handle in list(driver.window_handles):
+                    if handle == janela_origem:
+                        continue
+                    try:
+                        driver.switch_to.window(handle)
+                        url_aba = driver.current_url or ""
+                        if (urlparse(url_aba).hostname or "").lower() != "sei.rn.gov.br":
+                            continue
+                        titulo_aba = driver.title or ""
+                        abas_sei_iniciais.append({
+                            "handle": handle,
+                            "url": url_aba,
+                            "numero": extrair_numero_processo(f"{titulo_aba} {url_aba}") or "",
+                            "id_procedimento": _id_procedimento_url(url_aba),
+                        })
+                    except WebDriverException as erro:
+                        falhas_leitura.append(
+                            f"Não foi possível verificar uma aba aberta: {erro}"
+                        )
+                driver.switch_to.window(janela_origem)
+
             id_procedimento_raiz = self._extrair_id_procedimento()
             fila = [{
                 "numero": num_proc,
@@ -156,10 +490,11 @@ class GerenciadorSEI:
             textos = []
             documentos_lidos = []
             total_documentos_identificados = 0
-            falhas_leitura = []
             processos_identificados = []
             processos_lidos = set()
             processos_nao_abertos = []
+            abas_adicionais_lidas = []
+            abas_adicionais_lidas_handles = set()
             primeiro_pdf = None
 
             while fila:
@@ -175,7 +510,27 @@ class GerenciadorSEI:
 
                 janela_processo = janela_origem
                 abriu_aba = False
-                if item.get("id_procedimento") and item.get("id_procedimento") != id_procedimento_raiz:
+                usou_aba_existente = False
+                if item.get("window_handle"):
+                    try:
+                        if item["window_handle"] not in driver.window_handles:
+                            raise WebDriverException("A aba relacionada foi fechada.")
+                        driver.switch_to.window(item["window_handle"])
+                        if (urlparse(driver.current_url or "").hostname or "").lower() != "sei.rn.gov.br":
+                            raise WebDriverException("A aba não pertence ao domínio oficial do SEI-RN.")
+                        janela_processo = item["window_handle"]
+                        usou_aba_existente = True
+                        WebDriverWait(driver, 15).until(
+                            EC.presence_of_element_located((By.TAG_NAME, "body"))
+                        )
+                    except WebDriverException as erro:
+                        falhas_leitura.append(
+                            f"Processo relacionado {numero_item or item.get('id_procedimento')}: "
+                            f"não foi possível usar a aba aberta ({erro})"
+                        )
+                        driver.switch_to.window(janela_origem)
+                        continue
+                elif item.get("id_procedimento") and item.get("id_procedimento") != id_procedimento_raiz:
                     try:
                         handles_antes = set(driver.window_handles)
                         url_link = item.get("url") or ""
@@ -250,15 +605,26 @@ class GerenciadorSEI:
                             and id_rel not in visitados
                             and numero_rel not in processos_lidos
                         ):
+                            aba_existente = next(
+                                (
+                                    aba for aba in abas_sei_iniciais
+                                    if aba["handle"] not in abas_adicionais_lidas_handles
+                                    and _aba_corresponde_processo(aba, numero_rel or "", id_rel or "")
+                                ),
+                                None,
+                            )
                             href = relacionado.get("url") or (
                                 f"{URL_SEI}controlador.php?acao=procedimento_trabalhar"
                                 f"&id_procedimento={id_rel}"
                             )
-                            fila.append({
+                            item_fila = {
                                 "numero": numero_rel or id_rel,
                                 "id_procedimento": id_rel,
                                 "url": href,
-                            })
+                            }
+                            if aba_existente:
+                                item_fila["window_handle"] = aba_existente["handle"]
+                            fila.append(item_fila)
                         elif numero_rel and not id_rel and numero_rel != numero_lido:
                             processos_nao_abertos.append(
                                 f"{numero_rel} (número localizado, sem link/ID navegável)"
@@ -286,9 +652,13 @@ class GerenciadorSEI:
                                 textos.append(
                                     f"PROCESSO SEI: {numero_lido} — texto extraído do PDF\n{texto_pdf}"
                                 )
+                    if usou_aba_existente:
+                        abas_adicionais_lidas.append(numero_lido)
+                        abas_adicionais_lidas_handles.add(janela_processo)
                 finally:
                     if abriu_aba:
                         driver.close()
+                    if abriu_aba or usou_aba_existente:
                         driver.switch_to.window(janela_origem)
 
             texto_completo = "\n\n".join(texto for texto in textos if texto.strip())
@@ -328,9 +698,12 @@ class GerenciadorSEI:
                 "documentos_lidos": len([d for d in documentos_lidos if d.get("texto")]),
                 "falhas_leitura": falhas_leitura,
                 "processos_nao_abertos": sorted(set(processos_nao_abertos)),
+                "abas_adicionais_lidas": sorted(set(abas_adicionais_lidas)),
+                "abas_sei_verificadas": len(abas_sei_iniciais),
                 "observacao": (
-                    "A leitura cobre somente documentos acessíveis pela sessão atual. "
-                    "Confira a árvore e os processos relacionados antes de usar a minuta."
+                    "A leitura cobre documentos acessíveis na sessão atual. Abas adicionais "
+                    "só foram lidas quando o processo estava vinculado na árvore do SEI. "
+                    "Confira a árvore e os itens não acessados antes de usar a minuta."
                 ),
             }
             res_analise = analisar(
@@ -342,6 +715,7 @@ class GerenciadorSEI:
                 documentos_sei=documentos_sei,
                 escopo_leitura=escopo,
                 permitir_ia_externa=permitir_ia_externa,
+                pesquisar_fontes_oficiais=pesquisar_fontes_oficiais,
                 processos_relacionados_confirmados=relacionados_confirmados,
             )
             self.ultimo_processo_lido = res_analise
@@ -368,6 +742,7 @@ class GerenciadorSEI:
         self,
         limite: int = 15,
         permitir_ia_externa: bool = False,
+        pesquisar_fontes_oficiais: bool = False,
     ) -> List[Dict[str, Any]]:
         """Varre os processos da caixa 'atribuídos a mim'."""
         if not self.esta_conectado():
@@ -407,7 +782,8 @@ class GerenciadorSEI:
                     driver.get(url)
                     time.sleep(2)
                     res = self.capturar_processo_tela_atual(
-                        permitir_ia_externa=permitir_ia_externa
+                        permitir_ia_externa=permitir_ia_externa,
+                        pesquisar_fontes_oficiais=pesquisar_fontes_oficiais,
                     )
                     if res.get("sucesso"):
                         resultados.append(res["analise"])
@@ -580,6 +956,8 @@ class GerenciadorSEI:
         for fid in ["ifrVisualizacao", "ifrConteudoVisualizacao", "ifrConteudo", "ifrFormulario", "ifrMain"]:
             try:
                 frame = driver.find_element(By.ID, fid)
+                if not frame.is_displayed():
+                    continue
                 driver.switch_to.frame(frame)
                 t = driver.find_element(By.TAG_NAME, "body").text
                 if t and len(t.strip()) > len(texto):
@@ -626,9 +1004,17 @@ class GerenciadorSEI:
                     falhas.append(f"{doc['nome']} (não foi possível abrir o item da árvore)")
                     self._sair_iframes()
                     continue
-                time.sleep(0.6)
                 self._sair_iframes()
-                texto = self._extrair_texto_visualizador()
+                try:
+                    texto = WebDriverWait(
+                        driver,
+                        15,
+                        poll_frequency=0.25,
+                    ).until(
+                        lambda _: self._extrair_texto_visualizador() or False
+                    )
+                except TimeoutException:
+                    texto = ""
                 documentos_lidos.append({
                     "id_documento": doc.get("id_documento") or "",
                     "nome": doc["nome"],
@@ -641,7 +1027,9 @@ class GerenciadorSEI:
                         f"{texto}"
                     )
                 else:
-                    falhas.append(f"{doc['nome']} (documento aberto, mas texto não extraído)")
+                    falhas.append(
+                        f"{doc['nome']} (documento aberto, mas texto não extraído em até 15 segundos)"
+                    )
             except Exception as erro:
                 self._sair_iframes()
                 falhas.append(f"{doc.get('nome') or 'Documento sem título'} ({erro})")

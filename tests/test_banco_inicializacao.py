@@ -27,6 +27,7 @@ def test_inicializacao_cria_esquema_completo_em_banco_novo(tmp_path, monkeypatch
         "empenhos",
         "pagamentos",
         "processos_relacionados",
+        "processos_sei_indexados",
         "contatos",
         "workflow",
         "modelos",
@@ -38,6 +39,175 @@ def test_inicializacao_cria_esquema_completo_em_banco_novo(tmp_path, monkeypatch
     }
 
     assert esperadas.issubset(tabelas)
+    conn = sqlite3.connect(banco.DB_PATH)
+    colunas_casos = {
+        row[1] for row in conn.execute("PRAGMA table_info(casos_sucesso)")
+    }
+    colunas_indice_sei = {
+        row[1] for row in conn.execute("PRAGMA table_info(processos_sei_indexados)")
+    }
+    conn.close()
+    assert "unidade_participante" in colunas_casos
+    assert {
+        "status_leitura",
+        "data_leitura",
+        "documentos_identificados",
+        "documentos_lidos",
+        "erro_leitura",
+    }.issubset(colunas_indice_sei)
+
+
+def test_salvar_processo_completo_preserva_texto_acima_de_60_mil_caracteres(
+    tmp_path, monkeypatch
+):
+    monkeypatch.setattr(banco, "DB_PATH", tmp_path / "coadi.db")
+    banco.inicializar()
+    texto = "Conteúdo integral do documento. " * 3000
+    numero = "00610023.001234/2024-56"
+
+    banco.salvar_processo_completo(numero=numero, texto=texto)
+
+    assert banco.obter_processo(numero)["texto"] == texto
+
+
+def test_indice_sei_registra_cobertura_e_falhas_da_ultima_leitura(
+    tmp_path, monkeypatch
+):
+    monkeypatch.setattr(banco, "DB_PATH", tmp_path / "coadi.db")
+    banco.inicializar()
+    banco.salvar_indice_processo_sei(
+        "123", "00610023.001234/2024-56", "Controle de Processos"
+    )
+
+    banco.atualizar_leitura_processo_sei(
+        id_procedimento="123",
+        lista_origem="Controle de Processos",
+        status_leitura="PARCIAL",
+        documentos_identificados=4,
+        documentos_lidos=2,
+        erro_leitura="Documento digitalizado sem texto extraível",
+    )
+
+    registro = banco.listar_processos_sei_indexados()[0]
+    assert registro["status_leitura"] == "PARCIAL"
+    assert registro["documentos_identificados"] == 4
+    assert registro["documentos_lidos"] == 2
+    assert "sem texto extraível" in registro["erro_leitura"]
+    assert registro["data_leitura"]
+
+
+def test_inicializacao_migra_indice_sei_existente_para_rastrear_leituras(
+    tmp_path, monkeypatch
+):
+    database = tmp_path / "coadi.db"
+    monkeypatch.setattr(banco, "DB_PATH", database)
+    conn = sqlite3.connect(database)
+    conn.execute(
+        """CREATE TABLE processos_sei_indexados (
+            id INTEGER PRIMARY KEY AUTOINCREMENT,
+            id_procedimento TEXT NOT NULL,
+            numero_processo TEXT DEFAULT '',
+            lista_origem TEXT DEFAULT '',
+            data_indexacao TEXT,
+            UNIQUE (id_procedimento, lista_origem)
+        )"""
+    )
+    conn.execute(
+        """INSERT INTO processos_sei_indexados (
+            id_procedimento, numero_processo, lista_origem
+        ) VALUES ('123', '00610023.001234/2024-56', 'Controle de Processos')"""
+    )
+    conn.commit()
+    conn.close()
+
+    banco.inicializar()
+    banco.atualizar_leitura_processo_sei(
+        "123", "Controle de Processos", "INTEGRAL", 2, 2
+    )
+
+    registro = banco.listar_processos_sei_indexados()[0]
+    assert registro["status_leitura"] == "INTEGRAL"
+    assert registro["documentos_lidos"] == "2"
+    assert registro["data_leitura"]
+
+
+def test_fluxo_em_andamento_pode_ser_atualizado_sem_duplicar_o_caso(
+    tmp_path, monkeypatch
+):
+    monkeypatch.setattr(banco, "DB_PATH", tmp_path / "coadi.db")
+    banco.inicializar()
+    numero = "00610023.001234/2024-56"
+    banco.salvar_caso_sucesso(
+        numero_processo=numero,
+        tipo_processo="MEDICAO",
+        orgao="SEAD-RN",
+        resultado="EM_ANDAMENTO",
+        fluxo_tramitacao="Fiscal -> COADI-SPI-GAEB",
+        unidade_participante="COADI-SPI-GAEB",
+    )
+
+    atualizados = banco.atualizar_caso_sucesso(
+        numero_processo=numero,
+        tipo_processo="MEDICAO",
+        orgao="SEAD-RN",
+        resultado="CONCLUIDO_COM_EXITO",
+        fluxo_tramitacao="Fiscal -> COADI-SPI-GAEB -> COFIN",
+        unidade_participante="COADI-SPI-GAEB",
+    )
+
+    casos = banco.listar_casos_sucesso()
+    assert atualizados == 1
+    assert len(casos) == 1
+    assert casos[0]["resultado"] == "CONCLUIDO_COM_EXITO"
+    assert casos[0]["unidade_participante"] == "COADI-SPI-GAEB"
+    assert "COFIN" in casos[0]["fluxo_tramitacao"]
+
+
+def test_inicializacao_migra_unidade_participante_em_historico_existente(
+    tmp_path, monkeypatch
+):
+    database = tmp_path / "coadi.db"
+    monkeypatch.setattr(banco, "DB_PATH", database)
+    conn = sqlite3.connect(database)
+    conn.execute(
+        """CREATE TABLE casos_sucesso (
+            id INTEGER PRIMARY KEY AUTOINCREMENT,
+            numero_processo TEXT,
+            tipo_processo TEXT,
+            orgao TEXT,
+            regime_legal TEXT,
+            objeto TEXT,
+            empresa TEXT,
+            contrato TEXT,
+            valor TEXT,
+            resultado TEXT,
+            documentos_utilizados TEXT,
+            fluxo_tramitacao TEXT,
+            observacoes TEXT,
+            data_conclusao TEXT,
+            data_registro TEXT
+        )"""
+    )
+    conn.execute(
+        """INSERT INTO casos_sucesso (
+            numero_processo, tipo_processo, orgao, resultado, fluxo_tramitacao
+        ) VALUES (?, ?, ?, ?, ?)""",
+        (
+            "00610023.001234/2024-56",
+            "MEDICAO",
+            "SEAD-RN",
+            "CONCLUIDO_COM_EXITO",
+            "Fiscal -> COADI-SPI-GAEB",
+        ),
+    )
+    conn.commit()
+    conn.close()
+
+    banco.inicializar()
+
+    caso = banco.listar_casos_sucesso()[0]
+    assert caso["numero_processo"] == "00610023.001234/2024-56"
+    assert caso["unidade_participante"] is None
 
 
 def test_filtro_de_medicoes_combina_processo_e_contrato(tmp_path, monkeypatch):

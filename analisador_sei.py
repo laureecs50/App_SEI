@@ -94,6 +94,7 @@ def analisar(
     documentos_sei: Optional[List[Dict[str, Any]]] = None,
     escopo_leitura: Optional[Dict[str, Any]] = None,
     permitir_ia_externa: bool = False,
+    pesquisar_fontes_oficiais: bool = False,
     processos_relacionados_confirmados: Optional[List[str]] = None,
 ) -> Dict[str, Any]:
     """
@@ -133,6 +134,8 @@ def analisar(
             ia_resultado = resumir_processo(
                 texto_seguro,
                 permitir_ia_externa=permitir_ia_externa,
+                pesquisar_fontes_oficiais=pesquisar_fontes_oficiais,
+                escopo_leitura=escopo_leitura,
             )
         except Exception as e:
             ia_resultado = {
