@@ -1,6 +1,11 @@
 # =====================================================
 # COADI-SPI-GAEB · .gitignore
+# Projeto: App_SEI · SESAP-RN
 # =====================================================
+# Regras para manter o repositório limpo, leve e seguro.
+# Ordem: do mais específico ao mais genérico.
+# =====================================================
+
 
 # ---------- PYTHON ----------
 __pycache__/
@@ -15,26 +20,43 @@ dist/
 .pytest_cache/
 .mypy_cache/
 .ruff_cache/
-.venv/
-venv/
-env/
-ENV/
+.coverage
+.coverage.*
+htmlcov/
+.tox/
+.hypothesis/
 pip-wheel-metadata/
 MANIFEST
 *.manifest
 .installed.cfg
 *.egg
 
+
+# ---------- AMBIENTES VIRTUAIS ----------
+.venv/
+venv/
+env/
+ENV/
+.python-version
+
+
 # ---------- STREAMLIT ----------
 # Contém chaves (GEMINI_API_KEY). NUNCA versionar.
 .streamlit/secrets.toml
 # Cache e configs locais do Streamlit
 .streamlit/*.db
+.streamlit/*.log
 
-# ---------- AMBIENTE ----------
+
+# ---------- AMBIENTE / SEGREDOS ----------
 .env
 .env.*
 !.env.example
+secrets.toml
+credentials.json
+*.pem
+*.key
+
 
 # ---------- DADOS SENSÍVEIS ----------
 # Banco SQLite com dados de processos e chave Gemini
@@ -45,6 +67,12 @@ dados/
 *.db-journal
 *.db-wal
 *.db-shm
+
+# Perfil do Chrome mantido pelo robô (contém cookies de sessão do SEI)
+# Cobre variações de caminho e case
+dados/perfil_chrome_sei/
+**/perfil_chrome_sei/
+perfil_chrome_sei/
 
 # PDFs de processos (contêm dados pessoais / sigilosos)
 pdfs_processos/
@@ -60,6 +88,9 @@ templates/
 *.ppt
 
 # Imagens de cards (opcional — remova se quiser versionar)
+# Nota: "Imagens/" (com I maiúsculo) É o diretório real do projeto.
+# "imagens/" fica como precaução para variações em outros SOs.
+Imagens/
 imagens/
 *.png
 *.jpg
@@ -74,6 +105,7 @@ imagens/
 *.tmp
 *.temp
 
+
 # ---------- ARQUIVOS COMPACTADOS / GRANDES ----------
 # Evita reincidência do problema com ZIPs grandes (siconv, etc.)
 *.zip
@@ -86,11 +118,13 @@ imagens/
 *.bz2
 *.xz
 
+
 # ---------- LOGS ----------
 logs/
 *.log
 loguru.log*
 *.log.*
+
 
 # ---------- IDE / SO ----------
 .vscode/
@@ -101,6 +135,7 @@ loguru.log*
 .DS_Store
 Thumbs.db
 desktop.ini
+
 
 # ---------- CACHE STREAMLIT ----------
 .cache/
