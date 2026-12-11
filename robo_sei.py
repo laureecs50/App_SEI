@@ -27,6 +27,7 @@ from selenium.common.exceptions import (
 )
 from selenium.webdriver.chrome.service import Service
 from webdriver_manager.chrome import ChromeDriverManager
+from contratos import avaliar_vigencia
 
 try:
     from pypdf import PdfReader
@@ -270,6 +271,13 @@ def _id_procedimento_url(url: str) -> str:
     """Extrai o ID interno do procedimento de uma URL SEI."""
     match = re.search(r"[?&]id_procedimento=(\d+)", url or "")
     return match.group(1) if match else ""
+
+
+def _normalizar_rotulo_sei(texto: str) -> str:
+    return unicodedata.normalize("NFKD", texto or "").encode(
+        "ascii",
+        "ignore",
+    ).decode("ascii").casefold().strip()
 
 
 def _selecionar_documentos_modelo(
@@ -535,7 +543,8 @@ class GerenciadorSEI:
                 return True
         try:
             url_atual = self.driver.current_url
-        except (InvalidSessionIdException, NoSuchWindowException):
+        except WebDriverException as erro:
+            LOGGER.warning("A sessão Selenium do SEI não está respondendo: %s", erro)
             self.driver = None
             self.status = "DESCONECTADO"
             return False
@@ -716,6 +725,422 @@ class GerenciadorSEI:
                 "pesquisar_fontes_oficiais": pesquisar_fontes_oficiais,
             },
         )
+
+    def iniciar_busca_contratos_background(self, termo: str) -> Dict[str, Any]:
+        """Agenda busca de processos e vigências no SEI sem bloquear a interface."""
+        return self._iniciar_tarefa_background(
+            "BUSCA_CONTRATOS",
+            self.buscar_contratos_vigentes_sei,
+            args=(termo,),
+        )
+
+    def _atualizar_progresso_busca_contratos(self, mensagem: str) -> None:
+        with self._tarefa_lock:
+            self._tarefa_progresso = {"mensagem": mensagem}
+
+    def _url_pesquisa_sei(self) -> str:
+        for link in self.driver.find_elements(
+            By.XPATH,
+            "//a[contains(@href, 'acao=protocolo_pesquisar')]",
+        ):
+            href = link.get_attribute("href") or ""
+            url = urljoin(self.driver.current_url, href)
+            pagina = urlparse(url)
+            if (
+                pagina.scheme == "https"
+                and pagina.hostname == "sei.rn.gov.br"
+                and "acao=protocolo_pesquisar" in pagina.query
+            ):
+                return url
+        return ""
+
+    def _campo_pesquisa_livre_sei(self):
+        candidatos = []
+        for formulario in self.driver.find_elements(By.TAG_NAME, "form"):
+            campos = formulario.find_elements(
+                By.XPATH,
+                ".//input[not(@type='hidden') and "
+                "(@type='text' or @type='search' or not(@type))] | .//textarea",
+            )
+            for campo in campos:
+                atributos = " ".join(
+                    str(campo.get_attribute(nome) or "")
+                    for nome in ("id", "name", "placeholder", "aria-label")
+                )
+                rotulo = _normalizar_rotulo_sei(atributos)
+                if "menu" in rotulo:
+                    continue
+                pontuacao = 0
+                if rotulo.strip() == "txtpesquisa":
+                    pontuacao = 100
+                elif "txtpesquisa" in rotulo:
+                    pontuacao = 90
+                elif "pesquisa" in rotulo or "termo" in rotulo:
+                    pontuacao = 70
+                elif "palavra" in rotulo or "texto" in rotulo:
+                    pontuacao = 50
+                if pontuacao:
+                    candidatos.append((pontuacao, campo))
+
+        if not candidatos:
+            return None, None
+        maior_pontuacao = max(pontuacao for pontuacao, _ in candidatos)
+        melhores = [
+            campo for pontuacao, campo in candidatos
+            if pontuacao == maior_pontuacao
+        ]
+        if len(melhores) != 1:
+            return None, None
+        campo = melhores[0]
+        formulario = campo.find_element(By.XPATH, "./ancestor::form[1]")
+        return campo, formulario
+
+    def _indexar_resultados_pesquisa_sei(self) -> List[Dict[str, str]]:
+        encontrados = {}
+        for elemento in self.driver.find_elements(
+            By.XPATH,
+            "//a[@href or @onclick]",
+        ):
+            href = elemento.get_attribute("href") or ""
+            onclick = elemento.get_attribute("onclick") or ""
+            url = urljoin(self.driver.current_url, href) if href else ""
+            pagina = urlparse(url)
+            if pagina.hostname and pagina.hostname != "sei.rn.gov.br":
+                continue
+            id_procedimento = _id_procedimento_url(url)
+            if not id_procedimento:
+                identificador = re.search(
+                    r"id_procedimento[^0-9]{0,20}(\d+)",
+                    onclick,
+                    re.IGNORECASE,
+                )
+                id_procedimento = identificador.group(1) if identificador else ""
+            if not id_procedimento:
+                continue
+
+            texto = elemento.text or ""
+            try:
+                linhas = elemento.find_elements(
+                    By.XPATH,
+                    "./ancestor::tr[1]",
+                )
+                if linhas and linhas[0].text:
+                    texto = linhas[0].text
+            except WebDriverException as erro:
+                LOGGER.warning(
+                    "Não foi possível ler a linha de resultado %s: %s",
+                    id_procedimento,
+                    erro,
+                )
+
+            encontrados.setdefault(
+                id_procedimento,
+                {
+                    "id_procedimento": id_procedimento,
+                    "numero_processo": extrair_numero_processo(texto) or "",
+                    "texto_resultado": texto.strip(),
+                    "url": (
+                        f"{URL_SEI}controlador.php?acao=procedimento_trabalhar"
+                        f"&id_procedimento={id_procedimento}"
+                    ),
+                },
+            )
+        return list(encontrados.values())
+
+    def _proxima_pagina_pesquisa_sei(self):
+        for elemento in self.driver.find_elements(
+            By.XPATH,
+            "//a | //button | //input[@type='button' or @type='submit']",
+        ):
+            rotulo = " ".join(
+                str(elemento.get_attribute(nome) or "")
+                for nome in ("title", "aria-label", "value")
+            )
+            try:
+                rotulo += " " + str(elemento.text or "")
+            except WebDriverException:
+                pass
+            rotulo_normalizado = _normalizar_rotulo_sei(rotulo)
+            if (
+                "proxima" in rotulo_normalizado
+                or "proximo" in rotulo_normalizado
+                or rotulo_normalizado.strip() == "next"
+            ):
+                return elemento
+        return None
+
+    def buscar_contratos_vigentes_sei(self, termo: str) -> Dict[str, Any]:
+        """Pesquisa todo o SEI acessível e lê os processos correspondentes."""
+        termo = str(termo or "").strip()
+        if len(termo) < 2:
+            return {
+                "sucesso": False,
+                "mensagem": "Informe ao menos dois caracteres para pesquisar.",
+                "processos": [],
+                "erros": [],
+            }
+        if not self.esta_conectado():
+            return {
+                "sucesso": False,
+                "mensagem": "Conecte-se ao SEI pelo Chrome controlado pelo robô.",
+                "processos": [],
+                "erros": [],
+            }
+        if not self.verificar_login_realizado():
+            return {
+                "sucesso": False,
+                "mensagem": "Autentique-se no SEI pela janela do Chrome do app.",
+                "processos": [],
+                "erros": [],
+            }
+
+        driver = self.driver
+        url_origem = driver.current_url or ""
+        resultados = {}
+        erros = []
+        pesquisa_concluida = False
+        try:
+            url_pesquisa = self._url_pesquisa_sei()
+            if not url_pesquisa:
+                return {
+                    "sucesso": False,
+                    "mensagem": (
+                        "O menu oficial 'Pesquisa' do SEI não foi encontrado "
+                        "na sessão atual."
+                    ),
+                    "processos": [],
+                    "erros": [],
+                }
+
+            driver.get(url_pesquisa)
+            WebDriverWait(driver, 15).until(
+                EC.presence_of_element_located((By.TAG_NAME, "body"))
+            )
+            campo, formulario = self._campo_pesquisa_livre_sei()
+            if campo is None or formulario is None:
+                return {
+                    "sucesso": False,
+                    "mensagem": (
+                        "A tela oficial de Pesquisa do SEI abriu, mas o campo de "
+                        "pesquisa livre não pôde ser identificado com segurança."
+                    ),
+                    "processos": [],
+                    "erros": [],
+                }
+
+            campo.clear()
+            campo.send_keys(termo)
+            botoes = formulario.find_elements(
+                By.XPATH,
+                ".//button | .//input[@type='submit' or @type='button']",
+            )
+            botao_pesquisar = None
+            for botao in botoes:
+                rotulo = _normalizar_rotulo_sei(
+                    str(botao.get_attribute("value") or "")
+                    + " "
+                    + str(botao.text or "")
+                )
+                if rotulo.strip() == "pesquisar" or rotulo.strip() == "buscar":
+                    botao_pesquisar = botao
+                    break
+            if botao_pesquisar is not None:
+                botao_pesquisar.click()
+            else:
+                formulario.submit()
+            WebDriverWait(driver, 15).until(
+                EC.presence_of_element_located((By.TAG_NAME, "body"))
+            )
+
+            url_resultados = driver.current_url
+            paginas_visitadas = set()
+            while True:
+                corpo = driver.find_element(By.TAG_NAME, "body").text or ""
+                assinatura_pagina = (driver.current_url, corpo[:1000])
+                if assinatura_pagina in paginas_visitadas:
+                    erros.append(
+                        "A paginação do SEI repetiu uma página; a busca pode estar incompleta."
+                    )
+                    break
+                paginas_visitadas.add(assinatura_pagina)
+
+                processos_pagina = self._indexar_resultados_pesquisa_sei()
+                for processo in processos_pagina:
+                    resultados.setdefault(
+                        processo["id_procedimento"],
+                        processo,
+                    )
+
+                proxima = self._proxima_pagina_pesquisa_sei()
+                if proxima is None:
+                    marcadores_sem_resultado = (
+                        "nenhum registro",
+                        "nenhum resultado",
+                        "não foram encontrados",
+                        "nao foram encontrados",
+                        "nenhum processo encontrado",
+                    )
+                    if not resultados and not any(
+                        marcador in _normalizar_rotulo_sei(corpo)
+                        for marcador in marcadores_sem_resultado
+                    ):
+                        erros.append(
+                            "A busca foi enviada, mas o SEI não apresentou "
+                            "resultados processuais reconhecíveis."
+                        )
+                    pesquisa_concluida = True
+                    break
+
+                pagina_anterior = (driver.current_url, corpo[:1000])
+                proxima.click()
+                WebDriverWait(driver, 15).until(
+                    EC.presence_of_element_located((By.TAG_NAME, "body"))
+                )
+                time.sleep(0.5)
+                corpo_novo = driver.find_element(By.TAG_NAME, "body").text or ""
+                if (driver.current_url, corpo_novo[:1000]) == pagina_anterior:
+                    erros.append(
+                        "Não foi possível avançar para a próxima página de resultados."
+                    )
+                    pesquisa_concluida = True
+                    break
+                self._atualizar_progresso_busca_contratos(
+                    f"Pesquisa do SEI: {len(resultados)} processo(s) localizado(s)."
+                )
+
+            lista_resultados = list(resultados.values())
+            processos_analisados = []
+            if lista_resultados:
+                driver.get(url_resultados)
+                WebDriverWait(driver, 15).until(
+                    EC.presence_of_element_located((By.TAG_NAME, "body"))
+                )
+
+            for indice, registro in enumerate(lista_resultados, 1):
+                identificacao = (
+                    registro["numero_processo"]
+                    or registro["id_procedimento"]
+                )
+                self._atualizar_progresso_busca_contratos(
+                    f"Lendo processo {indice} de {len(lista_resultados)}: "
+                    f"{identificacao}"
+                )
+                resultado_processo = {
+                    **registro,
+                    "sucesso_leitura": False,
+                    "situacao_vigencia": "NAO_CONFIRMADA",
+                    "fim_vigencia": "",
+                    "evidencia_vigencia": (
+                        "O conteúdo documental não foi confirmado."
+                    ),
+                    "contratos": [],
+                    "documentos_lidos": 0,
+                    "erro": "",
+                }
+                try:
+                    driver.get(registro["url"])
+                    WebDriverWait(driver, 15).until(
+                        EC.presence_of_element_located((By.TAG_NAME, "body"))
+                    )
+                    leitura = self.capturar_processo_tela_atual(
+                        permitir_ia_externa=False,
+                        pesquisar_fontes_oficiais=False,
+                    )
+                    if leitura.get("sucesso"):
+                        resultado_processo["sucesso_leitura"] = True
+                        resultado_processo["numero_processo"] = (
+                            leitura.get("processo")
+                            or resultado_processo["numero_processo"]
+                        )
+                        escopo = leitura.get("escopo_leitura") or {}
+                        numeros_lidos = escopo.get("processos_lidos") or [
+                            resultado_processo["numero_processo"]
+                        ]
+                        documentos = []
+                        for numero_lido in numeros_lidos:
+                            documentos.extend(
+                                obter_documentos_sei_cache(
+                                    numero_processo=numero_lido,
+                                    limite=1000,
+                                )
+                            )
+                        textos = [
+                            str(documento.get("texto") or "")
+                            for documento in documentos
+                            if str(documento.get("texto") or "").strip()
+                        ]
+                        texto_completo = "\n\n".join(textos)
+                        vigencia = avaliar_vigencia(texto_completo)
+                        resultado_processo.update(
+                            {
+                                "situacao_vigencia": vigencia["status"],
+                                "fim_vigencia": vigencia["fim_vigencia"],
+                                "evidencia_vigencia": vigencia["evidencia"],
+                                "documentos_lidos": len(textos),
+                                "contratos": (
+                                    (leitura.get("analise") or {})
+                                    .get("local", {})
+                                    .get("contratos", [])
+                                ),
+                            }
+                        )
+                    else:
+                        resultado_processo["erro"] = (
+                            leitura.get("mensagem")
+                            or "Não foi possível ler os documentos do processo."
+                        )
+                except WebDriverException as erro:
+                    resultado_processo["erro"] = str(erro)
+                except (OSError, ValueError) as erro:
+                    resultado_processo["erro"] = str(erro)
+
+                processos_analisados.append(resultado_processo)
+                try:
+                    driver.get(url_resultados)
+                    WebDriverWait(driver, 15).until(
+                        EC.presence_of_element_located((By.TAG_NAME, "body"))
+                    )
+                except WebDriverException as erro:
+                    resultado_processo["erro"] = (
+                        f"{resultado_processo['erro']} "
+                        f"Falha ao retornar aos resultados: {erro}"
+                    ).strip()
+                    erros.append(
+                        f"Falha ao retornar à pesquisa do SEI após {identificacao}: {erro}"
+                    )
+                    break
+
+            pesquisa_concluida = pesquisa_concluida or not erros
+            return {
+                "sucesso": pesquisa_concluida,
+                "completo": pesquisa_concluida and not erros,
+                "termo": termo,
+                "quantidade_resultados": len(lista_resultados),
+                "processos": processos_analisados,
+                "erros": erros,
+                "mensagem": (
+                    f"{len(processos_analisados)} processo(s) localizado(s) e "
+                    "verificado(s) na busca do SEI."
+                    if processos_analisados
+                    else (
+                        f"Nenhum processo correspondente a '{termo}' foi encontrado."
+                        if pesquisa_concluida and not erros
+                        else "A busca no SEI não pôde ser concluída."
+                    )
+                ),
+            }
+        finally:
+            try:
+                if driver.current_url != url_origem:
+                    driver.get(url_origem)
+                    WebDriverWait(driver, 15).until(
+                        EC.presence_of_element_located((By.TAG_NAME, "body"))
+                    )
+            except WebDriverException as erro:
+                LOGGER.error(
+                    "Não foi possível restaurar a página original do SEI após a busca: %s",
+                    erro,
+                )
 
     def _abrir_e_capturar_processo(
         self,
@@ -1106,14 +1531,29 @@ class GerenciadorSEI:
             return False
         try:
             url = self.driver.current_url or ""
-            if "acao=login" not in url and ("sei.rn.gov.br" in url):
-                # Se encontrar menu ou elementos pós-login
-                for termo in ["Controle de Processos", "Pesquisa", "Iniciar Processo", "divUsuario"]:
-                    if termo in self.driver.page_source:
-                        self.status = "CONECTADO"
-                        return True
-        except Exception:
-            pass
+            pagina = urlparse(url)
+            if (
+                pagina.scheme != "https"
+                or pagina.hostname != "sei.rn.gov.br"
+                or pagina.path.casefold().endswith("/login.php")
+                or "acao=login" in pagina.query.casefold()
+            ):
+                return False
+            fonte = self.driver.page_source or ""
+        except WebDriverException as erro:
+            LOGGER.warning("Não foi possível verificar a autenticação no SEI: %s", erro)
+            return False
+
+        if any(
+            termo in fonte
+            for termo in (
+                "Controle de Processos",
+                "Iniciar Processo",
+                "divUsuario",
+            )
+        ):
+            self.status = "CONECTADO"
+            return True
         return False
 
     def capturar_processo_tela_atual(
@@ -1404,12 +1844,19 @@ class GerenciadorSEI:
                 "erros": [],
             }
 
+        if not self.verificar_login_realizado():
+            return {
+                "sucesso": False,
+                "mensagem": "Autentique-se no SEI pela janela do Chrome controlada pelo app.",
+                "processos": [],
+                "erros": [],
+            }
+
         driver = self.driver
         url_origem = driver.current_url or ""
         resultados = []
         erros = []
-        links = []
-        links_para_ler = []
+        registros_para_ler = []
 
         try:
             self._sair_iframes()
@@ -1421,23 +1868,47 @@ class GerenciadorSEI:
                 link = WebDriverWait(driver, 6).until(
                     EC.element_to_be_clickable((By.XPATH, "//a[contains(.,'atribuídos a mim') or contains(.,'Atribuídos a mim')]"))
                 )
-                self._clicar_seguro(link, "atribuídos a mim")
+                if not self._clicar_seguro(link, "atribuídos a mim"):
+                    erros.append(
+                        "Não foi possível selecionar 'Atribuídos a mim' no SEI."
+                    )
                 time.sleep(2)
             except TimeoutException:
                 texto_tela = driver.find_element(By.TAG_NAME, "body").text or ""
-                if "atribuídos a mim" not in texto_tela.casefold():
+                if (
+                    "remover filtro de processos atribuídos a mim"
+                    not in texto_tela.casefold()
+                ):
                     erros.append(
-                        "A opção 'Atribuídos a mim' não foi localizada na página do SEI."
+                        "A opção 'Atribuídos a mim' não pôde ser selecionada "
+                        "na página do SEI."
                     )
 
-            for padrao in ["acao=procedimento_trabalhar", "acao=procedimento_abrir", "id_procedimento"]:
-                for el in driver.find_elements(By.XPATH, f"//a[contains(@href, '{padrao}')]"):
-                    href = el.get_attribute("href")
-                    if href and href not in links:
-                        links.append(href)
+            if not erros:
+                inventario = self.indexar_processos_lista_atual()
+                if not inventario.get("sucesso"):
+                    erros.extend(
+                        inventario.get("erros")
+                        or [
+                            inventario.get("mensagem")
+                            or "Não foi possível indexar a lista."
+                        ]
+                    )
+                else:
+                    registros = inventario.get("processos") or []
+                    registros_para_ler = (
+                        registros
+                        if limite is None
+                        else registros[:max(0, limite)]
+                    )
 
-            links_para_ler = links if limite is None else links[:max(0, limite)]
-            for url in links_para_ler:
+            for registro in registros_para_ler:
+                url = registro["url"]
+                identificacao = (
+                    registro.get("numero_processo")
+                    or registro.get("id_procedimento")
+                    or "processo sem identificador"
+                )
                 try:
                     driver.get(url)
                     time.sleep(2)
@@ -1455,13 +1926,21 @@ class GerenciadorSEI:
                             analise_com_escopo["mensagem_leitura"] = (
                                 res.get("mensagem", "")
                             )
+                            analise_com_escopo.setdefault(
+                                "numero",
+                                registro.get("numero_processo") or "",
+                            )
+                            analise_com_escopo["id_procedimento"] = registro.get(
+                                "id_procedimento"
+                            )
                             resultados.append(analise_com_escopo)
                     else:
                         erros.append(
-                            f"{url}: {res.get('mensagem') or 'leitura incompleta'}"
+                            f"{identificacao}: "
+                            f"{res.get('mensagem') or 'leitura incompleta'}"
                         )
                 except WebDriverException as erro:
-                    erros.append(f"{url}: {erro}")
+                    erros.append(f"{identificacao}: {erro}")
         except WebDriverException as erro:
             erros.append(f"Falha ao acessar a lista de processos atribuídos: {erro}")
         finally:
@@ -1475,12 +1954,16 @@ class GerenciadorSEI:
                     )
 
         return {
-            "sucesso": bool(resultados) and not erros,
+            "sucesso": (bool(resultados) or not registros_para_ler) and not erros,
             "mensagem": (
                 f"{len(resultados)} processo(s) analisado(s) de "
-                f"{len(links_para_ler)} localizado(s)."
-                if resultados
-                else "Nenhum processo atribuído pôde ser analisado."
+                f"{len(registros_para_ler)} localizado(s)."
+                if registros_para_ler
+                else (
+                    "Nenhum processo encontrado em 'Atribuídos a mim'."
+                    if not erros
+                    else "Não foi possível ler a lista de processos atribuídos."
+                )
             ),
             "processos": resultados,
             "erros": erros,

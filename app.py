@@ -1005,20 +1005,28 @@ def _garantir_sessao_sei_aberta(robo: Any) -> bool:
         st.session_state.pop("sei_navegador_erro", None)
         st.session_state.pop("processos_atribuidos_ultima_leitura", None)
     if st.session_state.get("sei_navegador_abertura_tentada"):
+        st.session_state.setdefault(
+            "sei_navegador_erro",
+            "A tentativa anterior não confirmou uma sessão ativa do Chrome. "
+            "Tente novamente nesta área.",
+        )
         return False
 
     st.session_state["sei_navegador_abertura_tentada"] = True
     try:
         robo.abrir_navegador()
+        conectado = robo.esta_conectado()
+        if not conectado:
+            raise WebDriverException(
+                "WebDriver não confirmou uma sessão ativa após abrir o Chrome."
+            )
     except (OSError, RequestException, WebDriverException) as erro:
         st.session_state["sei_navegador_erro"] = str(erro)
         return False
 
     st.session_state.pop("sei_navegador_erro", None)
-    conectado = robo.esta_conectado()
-    if conectado:
-        st.session_state["sei_navegador_ja_conectado"] = True
-    return conectado
+    st.session_state["sei_navegador_ja_conectado"] = True
+    return True
 
 
 def _agendar_leitura_lista_automatica(
@@ -2229,7 +2237,11 @@ elif menu == "1. Análise de processo":
             monitorar_leitura_sei_background()
 
         with col_con2:
-            btn_disabled = not conectado or robo.tarefa_background_ativa()
+            btn_disabled = (
+                not conectado
+                or not st.session_state.get("sei_login_confirmado")
+                or robo.tarefa_background_ativa()
+            )
             if st.button(
                 "⚡ LER PROCESSO EM TELA (E RELACIONADOS) E GERAR SOLUÇÕES AGORA",
                 type="primary",
@@ -2858,6 +2870,7 @@ elif menu == "2. Processos e histórico":
                 width="stretch",
                 disabled=(
                     not conectado_processos
+                    or not login_confirmado
                     or robo_processos.tarefa_background_ativa()
                 ),
                 key="ler_processos_atribuidos",

@@ -3,8 +3,8 @@
 # COADI / SPI / GAEB
 
 import re
-from typing import Dict
-from typing import List
+from datetime import date, datetime
+from typing import Dict, List, Optional
 
 
 # =====================================================
@@ -33,6 +33,13 @@ REGEX_VALOR = re.compile(
 REGEX_VIGENCIA = re.compile(
     r"vig[êe]ncia",
     re.IGNORECASE
+)
+
+REGEX_INTERVALO_VIGENCIA = re.compile(
+    r"(?:vig[êe]ncia|validade\s+contratual)"
+    r"[\s\S]{0,120}?"
+    r"(\d{2}/\d{2}/\d{4})\s*(?:a|até|ate)\s*(\d{2}/\d{2}/\d{4})",
+    re.IGNORECASE,
 )
 
 
@@ -204,6 +211,58 @@ def possui_vigencia(
     return bool(
         REGEX_VIGENCIA.search(texto)
     )
+
+
+def avaliar_vigencia(
+    texto: str,
+    hoje: Optional[date] = None,
+) -> Dict[str, str]:
+    """Classifica apenas intervalos explícitos, sem tratar a indicação como prova."""
+    atual = hoje or date.today()
+    intervalos = []
+    for correspondencia in REGEX_INTERVALO_VIGENCIA.finditer(texto or ""):
+        try:
+            inicio = datetime.strptime(
+                correspondencia.group(1),
+                "%d/%m/%Y",
+            ).date()
+            fim = datetime.strptime(
+                correspondencia.group(2),
+                "%d/%m/%Y",
+            ).date()
+        except ValueError:
+            continue
+        intervalos.append((inicio, fim, correspondencia))
+
+    mencao_encerramento = bool(
+        re.search(r"rescis|encerramento", texto or "", re.IGNORECASE)
+    )
+    if mencao_encerramento:
+        return {
+            "status": "REVISAR_HISTORICO",
+            "fim_vigencia": "",
+            "evidencia": "Há menção a encerramento ou rescisão nos documentos.",
+        }
+    if not intervalos:
+        return {
+            "status": "NAO_CONFIRMADA",
+            "fim_vigencia": "",
+            "evidencia": "Não foi identificado intervalo explícito de vigência.",
+        }
+
+    _, fim, correspondencia = max(intervalos, key=lambda item: item[1])
+    trecho = (texto or "")[
+        max(0, correspondencia.start() - 80):correspondencia.end() + 80
+    ].replace("\n", " ").strip()
+    return {
+        "status": (
+            "POSSIVELMENTE_VIGENTE"
+            if fim >= atual
+            else "POSSIVELMENTE_EXPIRADO"
+        ),
+        "fim_vigencia": fim.strftime("%d/%m/%Y"),
+        "evidencia": trecho,
+    }
 
 
 # =====================================================

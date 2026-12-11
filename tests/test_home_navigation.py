@@ -84,6 +84,41 @@ def test_card_da_central_abre_area_correspondente(tmp_path, monkeypatch):
     assert any("janela única do SEI está aberta" in item.value for item in app.get("success"))
 
 
+def test_aba_robo_mostra_erro_se_chrome_nao_conectar(tmp_path, monkeypatch):
+    monkeypatch.setattr(banco, "DB_PATH", tmp_path / "coadi.db")
+
+    class RoboSemDriver:
+        def __init__(self):
+            self.tentativas = 0
+
+        def esta_conectado(self):
+            return False
+
+        def abrir_navegador(self):
+            self.tentativas += 1
+            return None
+
+    robo_teste = RoboSemDriver()
+    monkeypatch.setattr(robo_sei, "get_robo", lambda: robo_teste)
+    app_path = Path(__file__).resolve().parents[1] / "app.py"
+    app = AppTest.from_file(str(app_path), default_timeout=45)
+    app.run()
+    app.sidebar.radio(key="menu_principal").set_value("5. Robô e leitura SEI").run()
+
+    assert not app.exception
+    assert robo_teste.tentativas == 1
+    assert any(
+        "WebDriver não confirmou uma sessão ativa" in item.value
+        for item in app.get("error")
+    )
+    assert any(
+        item.key == "tentar_abrir_chrome_sei"
+        for item in app.get("button")
+    )
+    app.run()
+    assert robo_teste.tentativas == 1
+
+
 def test_numero_do_card_abre_a_analise_do_processo_clicado(tmp_path, monkeypatch):
     monkeypatch.setattr(banco, "DB_PATH", tmp_path / "coadi.db")
 

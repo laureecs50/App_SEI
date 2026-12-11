@@ -94,6 +94,6 @@ exit /b 1
 
 :abrir_navegadores
 echo [OK] Painel disponivel em http://localhost:%APP_PORT%
-echo [INFO] Abrindo somente o painel. Conecte ao SEI pela area "Analise de processo".
+echo [INFO] Abrindo somente o painel. A conexao unica fica na area "Robo e leitura SEI".
 start "" "http://localhost:%APP_PORT%"
 exit /b 0
