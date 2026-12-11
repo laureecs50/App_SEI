@@ -1,0 +1,800 @@
+                st.button(
+                    numero_medicao_card,
+                    key=(
+                        f"abrir_analise_medicao_{indice_medicao}_"
+                        f"{_chave_processo_sei(numero_medicao_card)}"
+                    ),
+                    on_click=_abrir_processo_no_analisador,
+                    args=(numero_medicao_card, analise_medicao_card),
+                    help="Abre a análise correspondente a este processo.",
+                )
+    st.caption(
+        "Ficha por medição e contrato: registre valores, documentos fiscais, pagamento, "
+        "vigência, fiscais e contatos. Dados não localizados permanecem como não informados."
+    )
+    st.caption(
+        "O status cadastrado é informativo; confirme liquidação e quitação nos documentos "
+        "oficiais do processo e no sistema financeiro."
+    )
+
+    with st.expander("Cadastrar ou atualizar dados", expanded=False):
+        cadastros_medicao = st.tabs(
+            ["Medição", "Pagamento", "Contrato", "Fiscal", "Contato da empresa"]
+        )
+        with cadastros_medicao[0]:
+            contexto_medicao_ativa = st.session_state.get("contexto_processo_compartilhado") or {}
+            dados_medicao_ativa = contexto_medicao_ativa.get("local") or {}
+            numero_medicao_ativa = str(contexto_medicao_ativa.get("numero") or "")
+            contratos_medicao_ativa = list(dict.fromkeys(dados_medicao_ativa.get("contratos") or []))
+            valores_medicao_ativa = list(dict.fromkeys(dados_medicao_ativa.get("valores") or []))
+            medicoes_ativas = list(dict.fromkeys(dados_medicao_ativa.get("medicoes") or []))
+            contrato_medicao_ativa = contratos_medicao_ativa[0] if contratos_medicao_ativa else ""
+            valor_medicao_ativo = valores_medicao_ativa[0] if valores_medicao_ativa else ""
+            numero_medicao_texto = medicoes_ativas[0] if medicoes_ativas else ""
+            match_medicao = re.search(r"(?:medição|medicao)[^0-9]*(\d+)", numero_medicao_texto, re.IGNORECASE)
+            numero_medicao_inicial = int(match_medicao.group(1)) if match_medicao else 1
+            with st.form("form_cadastro_medicao"):
+                st.subheader("Dados da medição")
+                processo_novo = st.text_input("Processo SEI", key="cad_med_processo", value=numero_medicao_ativa)
+                contrato_novo = st.text_input("Número do contrato", key="cad_med_contrato", value=contrato_medicao_ativa)
+                medida_col1, medida_col2 = st.columns(2)
+                numero_medicao_novo = medida_col1.number_input(
+                    "Número da medição", min_value=1, step=1, value=numero_medicao_inicial
+                )
+                data_medicao_nova = medida_col2.text_input(
+                    "Data da medição (DD/MM/AAAA)"
+                )
+                valor_col1, valor_col2 = st.columns(2)
+                valor_medicao_novo = valor_col1.text_input("Valor da medição", value=valor_medicao_ativo)
+                empresa_nova = valor_col2.text_input("Empresa")
+                empresa_col1, empresa_col2 = st.columns(2)
+                cnpj_novo = empresa_col1.text_input("CNPJ")
+                status_medicao_novo = empresa_col2.selectbox(
+                    "Status do pagamento",
+                    ["PENDENTE", "LIQUIDADO", "PAGO", "NÃO INFORMADO"],
+                )
+                docs_col1, docs_col2, docs_col3 = st.columns(3)
+                nf_nova = docs_col1.text_input("Nota fiscal")
+                empenho_novo = docs_col2.text_input("Empenho")
+                ordem_bancaria_nova = docs_col3.text_input("Ordem bancária")
+                salvar_medicao = st.form_submit_button("Salvar medição")
+                if salvar_medicao:
+                    if not processo_novo.strip() or not contrato_novo.strip():
+                        st.error("Informe o processo SEI e o número do contrato.")
+                    else:
+                        salvar_medicao_completa(
+                            numero_processo=processo_novo.strip(),
+                            contrato=contrato_novo.strip(),
+                            numero_medicao=int(numero_medicao_novo),
+                            data_medicao=data_medicao_nova.strip(),
+                            valor_medicao=valor_medicao_novo.strip(),
+                            empresa=empresa_nova.strip(),
+                            cnpj=cnpj_novo.strip(),
+                            nota_fiscal=nf_nova.strip(),
+                            empenho=empenho_novo.strip(),
+                            ordem_bancaria=ordem_bancaria_nova.strip(),
+                            status_pagamento=status_medicao_novo,
+                        )
+                        st.success("Medição registrada/atualizada.")
+        with cadastros_medicao[1]:
+            with st.form("form_cadastro_pagamento"):
+                st.subheader("Evento de pagamento")
+                pg_processo = st.text_input("Processo SEI", key="cad_pg_processo")
+                pg_col_contrato, pg_col_medicao = st.columns(2)
+                pg_contrato = pg_col_contrato.text_input(
+                    "Número do contrato", key="cad_pg_contrato"
+                )
+                pg_medicao = pg_col_medicao.text_input(
+                    "Número da medição", key="cad_pg_medicao"
+                )
+                pg_col1, pg_col2 = st.columns(2)
+                pg_empenho = pg_col1.text_input("Empenho", key="cad_pg_empenho")
+                pg_nf = pg_col2.text_input("Nota fiscal", key="cad_pg_nf")
+                pg_col3, pg_col4 = st.columns(2)
+                pg_ob = pg_col3.text_input("Ordem bancária", key="cad_pg_ob")
+                pg_data = pg_col4.text_input("Data do pagamento (DD/MM/AAAA)")
+                pg_col5, pg_col6 = st.columns(2)
+                pg_valor = pg_col5.text_input("Valor pago/liquidado")
+                pg_status = pg_col6.selectbox(
+                    "Situação", ["PENDENTE", "LIQUIDADO", "PAGO"]
+                )
+                salvar_evento_pagamento = st.form_submit_button("Salvar evento")
+                if salvar_evento_pagamento:
+                    if not all(
+                        (pg_processo.strip(), pg_contrato.strip(), pg_medicao.strip())
+                    ):
+                        st.error("Informe processo, contrato e número da medição.")
+                    elif not any(
+                        (pg_empenho.strip(), pg_nf.strip(), pg_ob.strip(), pg_data.strip())
+                    ):
+                        st.error("Informe empenho, nota fiscal, ordem bancária ou data.")
+                    else:
+                        salvar_pagamento(
+                            numero_processo=pg_processo.strip(),
+                            contrato=pg_contrato.strip(),
+                            numero_medicao=pg_medicao.strip(),
+                            empenho=pg_empenho.strip(),
+                            nota_fiscal=pg_nf.strip(),
+                            ordem_bancaria=pg_ob.strip(),
+                            valor=pg_valor.strip(),
+                            data_pagamento=pg_data.strip(),
+                            status=pg_status,
+                        )
+                        st.success("Evento de pagamento registrado/atualizado.")
+        with cadastros_medicao[2]:
+            with st.form("form_cadastro_contrato"):
+                st.subheader("Dados do contrato")
+                contrato_processo = st.text_input("Processo SEI", key="cad_ct_processo")
+                contrato_numero = st.text_input("Número do contrato", key="cad_ct_numero")
+                ct_col1, ct_col2 = st.columns(2)
+                contrato_empresa = ct_col1.text_input("Empresa contratada")
+                contrato_cnpj = ct_col2.text_input("CNPJ", key="cad_ct_cnpj")
+                ct_col3, ct_col4 = st.columns(2)
+                contrato_vigencia = ct_col3.text_input("Vigência (início e fim)")
+                contrato_situacao = ct_col4.text_input("Situação do contrato")
+                contrato_valor = st.text_input("Valor global do contrato")
+                salvar_dados_contrato = st.form_submit_button("Salvar contrato")
+                if salvar_dados_contrato:
+                    if not contrato_processo.strip() or not contrato_numero.strip():
+                        st.error("Informe o processo SEI e o número do contrato.")
+                    else:
+                        salvar_contrato(
+                            numero_processo=contrato_processo.strip(),
+                            contrato=contrato_numero.strip(),
+                            empresa=contrato_empresa.strip(),
+                            cnpj=contrato_cnpj.strip(),
+                            vigencia=contrato_vigencia.strip(),
+                            situacao=contrato_situacao.strip(),
+                            valor=contrato_valor.strip(),
+                        )
+                        st.success("Dados do contrato registrados/atualizados.")
+        with cadastros_medicao[3]:
+            with st.form("form_cadastro_fiscal"):
+                st.subheader("Fiscal ou gestor do contrato")
+                fiscal_processo = st.text_input("Processo SEI", key="cad_fiscal_processo")
+                fiscal_contrato = st.text_input("Número do contrato", key="cad_fiscal_contrato")
+                fiscal_nome = st.text_input("Nome do fiscal")
+                fisc_col1, fisc_col2 = st.columns(2)
+                fiscal_matricula = fisc_col1.text_input("Matrícula")
+                fiscal_setor = fisc_col2.text_input("Setor")
+                fisc_col3, fisc_col4 = st.columns(2)
+                fiscal_cargo = fisc_col3.text_input("Cargo/função")
+                fiscal_tipo = fisc_col4.selectbox("Designação", ["TITULAR", "SUBSTITUTO"])
+                fiscal_portaria = st.text_input("Portaria/designação")
+                fiscal_data = st.text_input("Data da designação (DD/MM/AAAA)")
+                salvar_dados_fiscal = st.form_submit_button("Salvar fiscal")
+                if salvar_dados_fiscal:
+                    if not all(
+                        (fiscal_processo.strip(), fiscal_contrato.strip(), fiscal_nome.strip())
+                    ):
+                        st.error("Informe processo, contrato e nome do fiscal.")
+                    else:
+                        salvar_fiscal(
+                            numero_processo=fiscal_processo.strip(),
+                            contrato=fiscal_contrato.strip(),
+                            nome=fiscal_nome.strip(),
+                            matricula=fiscal_matricula.strip(),
+                            setor=fiscal_setor.strip(),
+                            cargo=fiscal_cargo.strip(),
+                            tipo_fiscal=fiscal_tipo,
+                            portaria=fiscal_portaria.strip(),
+                            data_designacao=fiscal_data.strip(),
+                        )
+                        salvar_contrato(
+                            numero_processo=fiscal_processo.strip(),
+                            contrato=fiscal_contrato.strip(),
+                            fiscal=fiscal_nome.strip(),
+                        )
+                        st.success("Fiscal registrado para o contrato.")
+        with cadastros_medicao[4]:
+            with st.form("form_cadastro_contato_empresa"):
+                st.subheader("Contato da empresa")
+                contato_processo = st.text_input("Processo SEI", key="cad_cont_processo")
+                contato_cnpj = st.text_input("CNPJ da empresa", key="cad_cont_cnpj")
+                contato_nome = st.text_input("Nome do contato")
+                contato_col1, contato_col2 = st.columns(2)
+                contato_email = contato_col1.text_input("E-mail")
+                contato_telefone = contato_col2.text_input("Telefone")
+                salvar_dados_contato = st.form_submit_button("Salvar contato")
+                if salvar_dados_contato:
+                    if not all(
+                        (contato_processo.strip(), contato_nome.strip(), contato_cnpj.strip())
+                    ):
+                        st.error("Informe processo, CNPJ e nome do contato.")
+                    else:
+                        salvar_contato(
+                            numero_processo=contato_processo.strip(),
+                            nome=contato_nome.strip(),
+                            email=contato_email.strip(),
+                            telefone=contato_telefone.strip(),
+                            cnpj=contato_cnpj.strip(),
+                        )
+                        st.success("Contato da empresa registrado/atualizado.")
+
+    filtro_col1, filtro_col2 = st.columns(2)
+    with filtro_col1:
+        contexto_filtro_medicao = st.session_state.get("contexto_processo_compartilhado") or {}
+        processo_filtro_inicial = str(contexto_filtro_medicao.get("numero") or "")
+        filtro_processo_medicao = st.text_input(
+            "Filtrar por processo SEI",
+            value=processo_filtro_inicial,
+        )
+    with filtro_col2:
+        filtro_contrato_medicao = st.text_input("Filtrar por contrato")
+
+    registros_medicao = listar_medicoes_e_pagamentos(
+        filtro_contrato=filtro_contrato_medicao,
+        filtro_processo=filtro_processo_medicao,
+    )
+    if not registros_medicao:
+        if processos_medicao_lidos:
+            st.info(
+                "Os dados extraídos acima não atingiram os critérios de associação "
+                "automática a uma medição. Confira os documentos e registre manualmente "
+                "somente os campos confirmados."
+            )
+        else:
+            st.info(
+                "Nenhuma medição registrada para esses filtros. Entre na sessão SEI "
+                "para que o robô leia os processos disponíveis; os dados encontrados "
+                "serão exibidos aqui para conferência."
+            )
+    else:
+        st.write(f"**{len(registros_medicao)} registro(s)**")
+        linhas_medicao = [
+            {
+                "Processo SEI": registro.get("numero_processo") or "—",
+                "Contrato": registro.get("contrato") or "—",
+                "Medição": registro.get("numero_medicao") or "—",
+                "Data": registro.get("data_medicao") or "—",
+                "Empresa": registro.get("empresa") or "—",
+                "Valor": registro.get("valor_medicao") or "—",
+                "Nota fiscal": registro.get("nota_fiscal") or "—",
+                "Empenho": registro.get("empenho") or "—",
+                "Ordem bancária": registro.get("ordem_bancaria") or "—",
+                "Status": registro.get("status_pagamento") or "NÃO INFORMADO",
+            }
+            for registro in registros_medicao
+        ]
+        st.dataframe(
+            linhas_medicao,
+            hide_index=True,
+            alt="Medições, contratos e dados de pagamento registrados",
+        )
+
+        opcoes_registros = list(range(len(registros_medicao)))
+        registro_idx = st.selectbox(
+            "Abrir detalhes da medição",
+            opcoes_registros,
+            format_func=lambda idx: (
+                f"{registros_medicao[idx].get('numero_processo') or 'Processo não informado'}"
+                f" · Medição {registros_medicao[idx].get('numero_medicao') or '—'}"
+                f" · {registros_medicao[idx].get('empresa') or 'Empresa não identificada'}"
+            ),
+        )
+        registro = registros_medicao[registro_idx]
+
+        with st.container(border=True):
+            st.subheader(
+                f"Processo {registro.get('numero_processo') or 'não informado'}"
+            )
+            st.write(
+                f"**Medição:** {registro.get('numero_medicao') or 'Não identificada'}"
+                f" · **Contrato:** {registro.get('contrato') or 'Não identificado'}"
+            )
+            c_med1, c_med2, c_med3 = st.columns(3)
+            c_med1.metric("Valor registrado", registro.get("valor_medicao") or "Não identificado")
+            c_med2.metric("Status do pagamento", registro.get("status_pagamento") or "Não informado")
+            c_med3.metric("Empresa", registro.get("empresa") or "Não identificada")
+            st.write(
+                "**Nota fiscal:**", registro.get("nota_fiscal") or "Não identificada",
+                "| **Empenho:**", registro.get("empenho") or "Não identificado",
+                "| **Ordem bancária:**", registro.get("ordem_bancaria") or "Não identificada",
+            )
+
+        numero_processo_medicao = registro.get("numero_processo") or ""
+        numero_contrato_medicao = registro.get("contrato") or ""
+        cnpj_medicao = registro.get("cnpj") or ""
+        dados_contratos = listar_contratos(
+            numero_processo=numero_processo_medicao or None,
+            contrato=numero_contrato_medicao or None,
+        )
+        contrato_confirmado = bool(numero_contrato_medicao and len(dados_contratos) == 1)
+        if not numero_contrato_medicao and len(dados_contratos) > 1:
+            st.warning(
+                "Há mais de um contrato neste processo e a medição não informa qual deles; "
+                "não é seguro atribuir vigência ou fiscais a esta medição."
+            )
+            st.dataframe(
+                [
+                    {
+                        "Contrato": item.get("contrato") or "Não identificado",
+                        "Empresa": item.get("empresa") or "Não informada",
+                        "Vigência": item.get("vigencia") or "Não informada",
+                        "Situação": item.get("situacao") or "Não informada",
+                    }
+                    for item in dados_contratos
+                ],
+                hide_index=True,
+                alt="Contratos encontrados no processo sem vínculo confirmado com esta medição",
+            )
+        elif not numero_contrato_medicao and len(dados_contratos) == 1:
+            st.info(
+                "Há um contrato cadastrado neste processo, mas a medição não informa seu número; "
+                "os dados abaixo não serão atribuídos automaticamente a ela."
+            )
+        elif numero_contrato_medicao and len(dados_contratos) > 1:
+            st.warning(
+                "Existem cadastros duplicados para este processo/contrato; "
+                "confirme os dados antes de utilizá-los."
+            )
+        elif numero_contrato_medicao and not dados_contratos:
+            st.info("Não há cadastro de vigência/situação para este contrato.")
+
+        with st.container(border=True):
+            st.subheader("Contrato, fiscais e contatos")
+            if contrato_confirmado:
+                dados_contrato = dados_contratos[0]
+                if not cnpj_medicao:
+                    cnpj_medicao = dados_contrato.get("cnpj") or ""
+                st.table(
+                    {
+                        "Empresa contratada": dados_contrato.get("empresa") or "Não informada",
+                        "CNPJ": dados_contrato.get("cnpj") or "Não informado",
+                        "Vigência": dados_contrato.get("vigencia") or "Não informada",
+                        "Situação": dados_contrato.get("situacao") or "Não informada",
+                        "Valor global": dados_contrato.get("valor") or "Não informado",
+                    },
+                    border="horizontal",
+                    width="stretch",
+                )
+                if dados_contrato.get("fiscal"):
+                    st.caption(
+                        "Fiscal informado no cadastro do contrato: "
+                        f"{dados_contrato['fiscal']}"
+                    )
+            elif len(dados_contratos) == 1:
+                contrato_possivel = dados_contratos[0]
+                st.table(
+                    {
+                        "Contrato localizado (não associado)": contrato_possivel.get("contrato") or "Não identificado",
+                        "Empresa": contrato_possivel.get("empresa") or "Não informada",
+                        "CNPJ": contrato_possivel.get("cnpj") or "Não informado",
+                        "Vigência": contrato_possivel.get("vigencia") or "Não informada",
+                    },
+                    border="horizontal",
+                    width="stretch",
+                )
+            elif not dados_contratos:
+                st.info("Contrato e vigência não identificados no cadastro local.")
+
+            fiscais_medicao = listar_fiscais(
+                contrato=numero_contrato_medicao or None,
+                numero_processo=numero_processo_medicao or None,
+            )
+            if fiscais_medicao:
+                st.markdown(
+                    "**Fiscais cadastrados**"
+                    if numero_contrato_medicao
+                    else "**Fiscais do processo (vínculo com esta medição não confirmado)**"
+                )
+                st.dataframe(
+                    [
+                        {
+                            "Contrato": fiscal.get("contrato") or "Não identificado",
+                            "Nome": fiscal.get("nome") or "Não informado",
+                            "Tipo": fiscal.get("tipo_fiscal") or "Não informado",
+                            "Matrícula": fiscal.get("matricula") or "Não informada",
+                            "Setor": fiscal.get("setor") or "Não informado",
+                            "Portaria": fiscal.get("portaria") or "Não informada",
+                            "Designação": fiscal.get("data_designacao") or "Não informada",
+                        }
+                        for fiscal in fiscais_medicao
+                    ],
+                    hide_index=True,
+                    alt="Fiscais cadastrados no contrato ou no processo",
+                )
+            else:
+                st.caption("Nenhum fiscal cadastrado para a combinação de processo/contrato.")
+
+            contatos_medicao = listar_contatos(
+                numero_processo=numero_processo_medicao or None,
+                cnpj=cnpj_medicao or None,
+            )
+            if contatos_medicao:
+                st.markdown("**Contatos da empresa**" if cnpj_medicao else "**Contatos cadastrados no processo (empresa não confirmada)**")
+                st.dataframe(
+                    [
+                        {
+                            "Nome": contato.get("nome") or "Não informado",
+                            "E-mail": contato.get("email") or "Não informado",
+                            "Telefone": contato.get("telefone") or "Não informado",
+                            "CNPJ": contato.get("cnpj") or "Não informado",
+                        }
+                        for contato in contatos_medicao
+                    ],
+                    hide_index=True,
+                    alt="Contatos cadastrados da empresa ou do processo",
+                )
+            else:
+                st.caption("Nenhum contato identificado para a empresa/processo.")
+
+        empenho_medicao = registro.get("empenho") or ""
+        nf_medicao = registro.get("nota_fiscal") or ""
+        ob_medicao = registro.get("ordem_bancaria") or ""
+        if empenho_medicao or nf_medicao or ob_medicao:
+            vinculo_pagamento_confirmado = bool(
+                numero_contrato_medicao and registro.get("numero_medicao")
+            )
+            pagamentos_medicao = listar_pagamentos(
+                numero_processo_medicao,
+                contrato=numero_contrato_medicao or None,
+                numero_medicao=str(registro.get("numero_medicao") or "") or None,
+                empenho=empenho_medicao or None,
+                nota_fiscal=nf_medicao or None,
+                ordem_bancaria=ob_medicao or None,
+            )
+            eventos_candidatos = []
+            if vinculo_pagamento_confirmado and not pagamentos_medicao:
+                eventos_candidatos = listar_pagamentos(
+                    numero_processo_medicao,
+                    empenho=empenho_medicao or None,
+                    nota_fiscal=nf_medicao or None,
+                    ordem_bancaria=ob_medicao or None,
+                )
+            st.subheader(
+                "Histórico de liquidação/pagamento"
+                if vinculo_pagamento_confirmado
+                else "Eventos financeiros coincidentes no processo"
+            )
+            if eventos_candidatos:
+                st.warning(
+                    "Há eventos com os mesmos identificadores financeiros, mas sem vínculo "
+                    "confirmado com o contrato e a medição selecionados."
+                )
+            elif not vinculo_pagamento_confirmado:
+                st.warning(
+                    "A medição não tem contrato/número identificados; qualquer evento "
+                    "exibido abaixo coincide apenas pelos identificadores disponíveis e "
+                    "não está vinculado com segurança a esta medição."
+                )
+            eventos_exibidos = pagamentos_medicao or eventos_candidatos
+            if eventos_exibidos:
+                st.dataframe(
+                    [
+                        {
+                            "Contrato": pg.get("contrato") or "Não informado",
+                            "Medição": pg.get("numero_medicao") or "Não informada",
+                            "Data do pagamento": pg.get("data_pagamento") or "Não informada",
+                            "Valor": pg.get("valor") or "Não informado",
+                            "Status": pg.get("status") or "Não informado",
+                            "Empenho": pg.get("empenho") or "Não informado",
+                            "Nota fiscal": pg.get("nota_fiscal") or "Não informada",
+                            "Ordem bancária": pg.get("ordem_bancaria") or "Não informada",
+                        }
+                        for pg in eventos_exibidos
+                    ],
+                    hide_index=True,
+                    alt="Eventos financeiros relacionados ou coincidentes com a medição",
+                )
+            else:
+                st.info("Não há evento de pagamento correspondente aos identificadores desta medição.")
+        else:
+            st.info(
+                "Não é possível vincular um evento de pagamento a esta medição sem empenho, "
+                "nota fiscal ou ordem bancária registrados."
+            )
+
+        with st.expander("Dados completos do registro"):
+            st.json(registro)
+        if numero_processo_medicao:
+            st.button(
+                "Abrir processo na análise",
+                key=f"abrir_processo_medicao_{registro.get('id')}",
+                on_click=_abrir_processo_no_analisador,
+                args=(numero_processo_medicao,),
+            )
+
+        detalhe_medicao = obter_detalhe_processo(numero_processo_medicao) if numero_processo_medicao else {}
+        processo_medicao = detalhe_medicao.get("processo") or {}
+        texto_processo_medicao = processo_medicao.get("texto") or ""
+        if texto_processo_medicao:
+            with st.expander("Texto do processo que originou o registro"):
+                st.text_area(
+                    "Conteúdo analisado",
+                    value=texto_processo_medicao,
+                    height=300,
+                    disabled=True,
+                    key=f"texto_medicao_{registro.get('id')}",
+                )
+                diagnostico_medicao = analisar_medicao(
+                    texto_processo_medicao,
+                    numero_processo_medicao or "",
+                )
+                st.json(diagnostico_medicao)
+            dados_locais_medicao = extrair_dados_locais(
+                texto_processo_medicao,
+                numero_processo_medicao or "",
+            )
+            orientacao_medicao = diagnosticar_e_orientar(dados_locais_medicao)
+            _render_dados_de_tramitacao(
+                dados_processo=dados_locais_medicao,
+                orientacao=orientacao_medicao,
+                ia_resultado={
+                    "proximos_passos": (
+                        orientacao_medicao.get("acao_recomendada") or {}
+                    ).get("descricao", "")
+                },
+                chave=f"medicao_{registro.get('id')}",
+                rascunho=orientacao_medicao.get("minuta_padrao", ""),
+            )
+
+
+# ==============================================================================
+# 4. ABA: MODELOS, MINUTAS E DESPACHOS
+# ==============================================================================
+
+elif menu == "4. Modelos, minutas e despachos":
+    contexto_modelos = st.session_state.get("contexto_processo_compartilhado") or {}
+    if contexto_modelos.get("numero"):
+        st.info(f"Modelos contextuais do Processo SEI {contexto_modelos['numero']} — acompanhe o histórico real e o manual interno.")
+    st.markdown("""
+    <div class="top-header">
+        <div>
+            <h1>🏛️ Banco de Modelos e Casos de Sucesso do SEI-RN</h1>
+            <p>Rascunhos para revisão, com dados e referências que precisam ser conferidos nos autos.</p>
+        </div>
+    </div>
+    """, unsafe_allow_html=True)
+    if not PASTA_REFERENCIAS_PDF.is_dir():
+        st.warning(
+            "A pasta de PDFs de referência não está acessível nesta execução. "
+            "Configure SEI_EXEMPLOS_PDF_DIR para um caminho local ou montado "
+            "acessível ao processo do app."
+        )
+
+    with st.expander("Relatório de preços pela API oficial Compras.gov.br", expanded=False):
+        st.caption(
+            "A consulta usa o código CATMAT/CATSER/PDM e os filtros informados. "
+            "Os resultados e estatísticas são referências para análise, não aprovação "
+            "do preço estimado nem substituto da instrução aplicável."
+        )
+        with st.form("form_consulta_precos_comprasgov"):
+            tipo_item_preco = st.selectbox(
+                "Catálogo do item",
+                [
+                    "Material (código CATMAT)",
+                    "Material (código PDM)",
+                    "Serviço (código CATSER)",
+                ],
+                key="tipo_item_preco_comprasgov",
+            )
+            codigo_item_preco = st.text_input(
+                "Código do item",
+                key="codigo_item_preco_comprasgov",
+                placeholder="Informe o código numérico do catálogo",
+            )
+            coluna_data_inicio, coluna_data_fim = st.columns(2)
+            with coluna_data_inicio:
+                data_inicio_preco = st.date_input(
+                    "Data inicial da compra",
+                    value=date.today() - timedelta(days=365),
+                    key="data_inicio_preco_comprasgov",
+                )
+            with coluna_data_fim:
+                data_fim_preco = st.date_input(
+                    "Data final da compra",
+                    value=date.today(),
+                    key="data_fim_preco_comprasgov",
+                )
+            uf_preco = st.selectbox(
+                "Abrangência por UF",
+                ["RN", "Todas as UFs"],
+                key="uf_preco_comprasgov",
+            )
+            consultar_preco = st.form_submit_button("Consultar preços praticados")
+
+        if consultar_preco:
+            st.session_state.pop("consulta_precos_comprasgov", None)
+            st.session_state.pop("relatorio_precos_comprasgov", None)
+            tipo_item_api = {
+                "Material (código CATMAT)": "material_codigo_item",
+                "Material (código PDM)": "material_pdm",
+                "Serviço (código CATSER)": "servico",
+            }[tipo_item_preco]
+            try:
+                consulta_precos = consultar_precos_comprasgov(
+                    tipo_item=tipo_item_api,
+                    codigo=codigo_item_preco,
+                    data_inicio=data_inicio_preco.isoformat(),
+                    data_fim=data_fim_preco.isoformat(),
+                    estado="" if uf_preco == "Todas as UFs" else uf_preco,
+                )
+            except (RequestException, RuntimeError, ValueError) as erro:
+                st.error(f"Não foi possível concluir a consulta ao Compras.gov.br: {erro}")
+            else:
+                st.session_state["consulta_precos_comprasgov"] = consulta_precos
+                st.session_state["relatorio_precos_comprasgov"] = (
+                    montar_relatorio_precos_comprasgov(consulta_precos)
+                )
+
+        consulta_precos_exibicao = st.session_state.get("consulta_precos_comprasgov")
+        if consulta_precos_exibicao:
+            if consulta_precos_exibicao["parcial"]:
+                st.warning(
+                    f"Consulta parcial: foram lidas {consulta_precos_exibicao['paginas_consultadas']} "
+                    f"de {consulta_precos_exibicao['total_paginas']} páginas disponíveis."
+                )
+            st.caption(
+                f"Fonte oficial: {consulta_precos_exibicao['fonte']} · "
+                f"Consulta realizada em {consulta_precos_exibicao['consultado_em']}."
+            )
+            st.code(consulta_precos_exibicao["url_consulta"], language="text")
+            registros_preco = consulta_precos_exibicao["registros"]
+            if registros_preco:
+                st.dataframe(
+                    [
+                        {
+                            "Data da compra": item.get("dataCompra") or "",
+                            "Órgão": item.get("nomeOrgao") or "",
+                            "Município/UF": " / ".join(
+                                str(item[chave])
+                                for chave in ("municipio", "estado")
+                                if item.get(chave)
+                            ),
+                            "Item": item.get("descricaoItem") or "",
+                            "Unidade": (
+                                item.get("siglaUnidadeFornecimento")
+                                or item.get("siglaUnidadeMedida")
+                                or ""
+                            ),
+                            "Quantidade": item.get("quantidade"),
+                            "Preço unitário": item.get("precoUnitario"),
+                            "Compra / item": (
+                                f"{item.get('idCompra') or '—'} / "
+                                f"{item.get('numeroItemCompra') or '—'}"
+                            ),
+                        }
+                        for item in registros_preco
+                    ],
+                    hide_index=True,
+                    alt="Preços praticados retornados pela API Compras.gov.br",
+                )
+            else:
+                st.info("A API não retornou registros para os filtros informados.")
+            relatorio_precos_editavel = st.text_area(
+                "Relatório para revisar, copiar e juntar ao processo",
+                key="relatorio_precos_comprasgov",
+                height=360,
+            )
+            st.download_button(
+                "Baixar relatório de preços (.txt)",
+                data=relatorio_precos_editavel.encode("utf-8"),
+                file_name="relatorio_pesquisa_precos_comprasgov.txt",
+                mime="text/plain",
+                key="baixar_relatorio_precos_comprasgov",
+            )
+            st.markdown(
+                f"[Documentação da API Compras.gov.br]({consulta_precos_exibicao['documentacao']})"
+            )
+
+    with st.expander("Catálogo de tipos documentais disponíveis no SEI", expanded=False):
+        st.caption(
+            "Nomes transcritos das capturas enviadas. A presença na lista não confirma "
+            "permissão, competência da COADI ou vigência do modelo; confira no SEI."
+        )
+        filtro_tipo_documento = st.text_input(
+            "Filtrar tipos documentais",
+            key="filtro_catalogo_tipos_sei",
+        )
+        tipos_filtrados = [
+            tipo
+            for tipo in TIPOS_DOCUMENTAIS_SEI
+            if filtro_tipo_documento.strip().casefold() in tipo.casefold()
+        ]
+        if not tipos_filtrados:
+            st.info("Nenhum tipo documental corresponde ao filtro.")
+        else:
+            indice_inicial_tipo = (
+                tipos_filtrados.index("Despacho")
+                if not filtro_tipo_documento.strip() and "Despacho" in tipos_filtrados
+                else 0
+            )
+            tipo_documento_sei = st.selectbox(
+                "Tipo documental no SEI",
+                tipos_filtrados,
+                index=indice_inicial_tipo,
+                key="tipo_documento_catalogo_sei",
+            )
+            tipo_normalizado = tipo_documento_sei.casefold()
+            if tipo_normalizado == "externo":
+                st.info(
+                    "Documento Externo é anexado ao processo; não é uma minuta interna "
+                    "para gerar no editor do SEI."
+                )
+            elif "teste" in tipo_normalizado:
+                st.warning(
+                    "Este item parece ser de teste/homologação. Não use em processo oficial "
+                    "sem confirmar que o tipo ainda está ativo e autorizado."
+                )
+            else:
+                st.warning(
+                    "O rascunho abaixo é uma estrutura genérica, não o modelo oficial desse tipo. "
+                    "Para formulários e modelos próprios, use o documento nativo disponível no SEI."
+                )
+                if st.button(
+                    "Preparar rascunho-base",
+                    key="preparar_rascunho_tipo_sei",
+                ):
+                    chave_rascunho = f"rascunho_tipo_sei_editor_{tipo_documento_sei}"
+                    st.session_state[chave_rascunho] = (
+                        gerar_rascunho_tipo_documento_sei(
+                            tipo_documento_sei,
+                            (
+                                st.session_state.get("resultado_analise") or {}
+                            ).get("local") or {},
+                        )
+                    )
+                    st.session_state["rascunho_tipo_sei_tipo"] = tipo_documento_sei
+
+                if st.session_state.get("rascunho_tipo_sei_tipo") == tipo_documento_sei:
+                    chave_rascunho = f"rascunho_tipo_sei_editor_{tipo_documento_sei}"
+                    texto_rascunho_tipo_sei = st.text_area(
+                        "Rascunho para revisar e copiar no SEI",
+                        height=320,
+                        key=chave_rascunho,
+                        persist_state="session",
+                    )
+                    st.download_button(
+                        "Baixar rascunho-base em .txt",
+                        data=texto_rascunho_tipo_sei.encode("utf-8"),
+                        file_name="rascunho_tipo_documento_sei.txt",
+                        mime="text/plain",
+                        key="baixar_rascunho_tipo_sei",
+                    )
+
+    st.markdown("### Manual interno do SEI indexado")
+    with st.expander("Pesquisar procedimentos e tipos documentais no manual", expanded=False):
+        caminho_manual = BASE_DIR / "dados" / "manual_usuario_sei.txt"
+        termo_manual = st.text_input(
+            "Termo do manual",
+            key="termo_manual_usuario_sei",
+            placeholder="Ex.: tramitação, despachos, documentos externos",
+        )
+        if caminho_manual.exists() and termo_manual.strip():
+            texto_manual = caminho_manual.read_text(encoding="utf-8")
+            linhas = [linha.strip() for linha in texto_manual.splitlines() if linha.strip()]
+            termo = termo_manual.casefold()
+            resultados = [linha for linha in linhas if termo in linha.casefold()]
+            if resultados:
+                st.caption("Trechos encontrados no manual interno; o fluxo oficial vigente ainda deve ser conferido no SEI.")
+                for linha in resultados[:12]:
+                    st.write(linha)
+            else:
+                st.info("Nenhum trecho correspondente encontrado no texto do manual.")
+        elif caminho_manual.exists():
+            st.caption("O manual está indexado localmente e pode ser pesquisado por palavra-chave.")
+        else:
+            st.warning("O texto do manual ainda não foi indexado nesta instalação.")
+
+    st.markdown("### Modelos reais extraídos de processos já lidos no SEI")
+    filtro_modelo_real = st.text_input(
+        "Pesquisar despachos ou documentos anteriores",
+        key="filtro_modelos_reais_sei",
+        placeholder="Ex.: despacho, medição, empenho, liquidação",
+    )
+    documentos_reais = obter_documentos_sei_cache(
+        termo=filtro_modelo_real,
+        limite=100,
+    )
+    if documentos_reais:
+        for documento in documentos_reais[:20]:
+            titulo_doc = documento.get("nome_documento") or "Documento SEI"
+            processo_doc = documento.get("numero_processo") or "Número não identificado"
+            with st.expander(f"{titulo_doc} · Processo {processo_doc}"):
+                st.caption("Modelo documental real do SEI. Revise e adapte integralmente antes de usar.")
+                if processo_doc != "Número não identificado":
+                    st.button(
+                        processo_doc,
+                        key=f"abrir_modelo_processo_{documento.get('id')}",
+                        on_click=_abrir_processo_no_analisador,
