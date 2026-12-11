@@ -19,10 +19,17 @@ dist/
 venv/
 env/
 ENV/
+pip-wheel-metadata/
+MANIFEST
+*.manifest
+.installed.cfg
+*.egg
 
 # ---------- STREAMLIT ----------
 # Contém chaves (GEMINI_API_KEY). NUNCA versionar.
 .streamlit/secrets.toml
+# Cache e configs locais do Streamlit
+.streamlit/*.db
 
 # ---------- AMBIENTE ----------
 .env
@@ -35,6 +42,9 @@ dados/
 *.db
 *.sqlite
 *.sqlite3
+*.db-journal
+*.db-wal
+*.db-shm
 
 # PDFs de processos (contêm dados pessoais / sigilosos)
 pdfs_processos/
@@ -43,30 +53,54 @@ pdfs_processos/
 # Templates .docx (contêm modelos internos do órgão)
 templates/
 *.docx
+*.doc
+*.xlsx
+*.xls
+*.pptx
+*.ppt
 
 # Imagens de cards (opcional — remova se quiser versionar)
 imagens/
 *.png
 *.jpg
 *.jpeg
+*.gif
+*.svg
+*.webp
 
 # Downloads residuais do robô
 *.crdownload
 *.part
+*.tmp
+*.temp
+
+# ---------- ARQUIVOS COMPACTADOS / GRANDES ----------
+# Evita reincidência do problema com ZIPs grandes (siconv, etc.)
+*.zip
+*.rar
+*.7z
+*.tar
+*.tar.gz
+*.tgz
+*.gz
+*.bz2
+*.xz
 
 # ---------- LOGS ----------
 logs/
 *.log
 loguru.log*
+*.log.*
 
 # ---------- IDE / SO ----------
 .vscode/
 .idea/
 *.swp
 *.swo
+*.swn
 .DS_Store
 Thumbs.db
+desktop.ini
 
 # ---------- CACHE STREAMLIT ----------
-.cache/*.zip
-siconv_historico_situacao.csv.zip
+.cache/
