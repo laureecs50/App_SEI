@@ -138,4 +138,5 @@ desktop.ini
 
 
 # ---------- CACHE STREAMLIT ----------
-.cache/
+.cache/app.py.backup_*
+*.backup_*
