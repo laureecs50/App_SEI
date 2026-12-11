@@ -101,10 +101,19 @@ from medicoes import analisar_medicao
 BASE_DIR = Path(__file__).resolve().parent
 PASTA_PDF = BASE_DIR / "pdfs_processos"
 PASTA_PDF.mkdir(parents=True, exist_ok=True)
-LOGO_SEI_DATA_URI = (
-    "data:image/png;base64,"
-    + base64.b64encode((BASE_DIR / "Imagens" / "logo_sei.png.png").read_bytes()).decode("ascii")
-)
+
+# O arquivo tem duplo ".png" no nome (logo_sei.png.png) por histórico.
+# Se renomear no futuro, ajuste esta linha. O try/except evita que o app
+# quebre em clones novos do GitHub (onde *.png é ignorado pelo .gitignore).
+try:
+    LOGO_SEI_DATA_URI = (
+        "data:image/png;base64,"
+        + base64.b64encode(
+            (BASE_DIR / "Imagens" / "logo_sei.png.png").read_bytes()
+        ).decode("ascii")
+    )
+except (FileNotFoundError, OSError):
+    LOGO_SEI_DATA_URI = ""
 
 st.set_page_config(
     page_title="Central de operações SEI · COADI-SPI-GAEB",
@@ -114,7 +123,15 @@ st.set_page_config(
 )
 
 # Inicializa banco de dados e migrações
-inicializar()
+try:
+    inicializar()
+except Exception as _erro_init:
+    st.error(
+        f"Não foi possível inicializar o banco de dados: {_erro_init}\n\n"
+        "Verifique se a pasta `dados/` existe e é gravável, e se o arquivo "
+        "`coadi.db` não está corrompido."
+    )
+    st.stop()
 
 
 # ==============================================================================
@@ -1576,25 +1593,37 @@ st.sidebar.markdown("""
 </div>
 """, unsafe_allow_html=True)
 
-if st.session_state.get("menu_principal") == "8. Configurações":
-    st.session_state["menu_principal"] = "9. Configurações"
+OPCOES_MENU = [
+    "0. Central de comando",
+    "1. Análise de processo",
+    "2. Processos e histórico",
+    "3. Medições e pagamentos",
+    "4. Modelos, minutas e despachos",
+    "5. Robô e leitura SEI",
+    "6. Unidades e fluxos",
+    "7. Consultoria IA",
+    "8. SEI por tipo de processo",
+    "9. Configurações",
+]
 
+# Garante que o estado nunca fique com valor inválido
+# (evita StreamlitAPIException quando o menu é alterado por callback)
+if (
+    "menu_principal" not in st.session_state
+    or st.session_state["menu_principal"] not in OPCOES_MENU
+):
+    st.session_state["menu_principal"] = OPCOES_MENU[0]
+
+# O widget usa uma key própria; o estado real fica em "menu_principal",
+# que pode ser mutado com segurança por callbacks como
+# _navegar_para_area() e _abrir_processo_no_analisador().
 menu = st.sidebar.radio(
     "Navegar por área",
-    [
-        "0. Central de comando",
-        "1. Análise de processo",
-        "2. Processos e histórico",
-        "3. Medições e pagamentos",
-        "4. Modelos, minutas e despachos",
-        "5. Robô e leitura SEI",
-        "6. Unidades e fluxos",
-        "7. Consultoria IA",
-        "8. SEI por tipo de processo",
-        "9. Configurações",
-    ],
-    key="menu_principal",
+    OPCOES_MENU,
+    index=OPCOES_MENU.index(st.session_state["menu_principal"]),
+    key="_menu_radio_widget",
 )
+st.session_state["menu_principal"] = menu
 
 # Status rápido da IA no rodapé da Sidebar
 st.sidebar.markdown("---")
@@ -1606,7 +1635,7 @@ st.sidebar.caption(
 )
 st.sidebar.checkbox(
     "Autorizar envio dos autos e exemplos similares a Gemini/Groq",
-    value=True,
+    value=False,
     key="permitir_ia_externa",
     help=(
         "Com autorização, o app pode enviar o texto dos autos atuais e até três "
@@ -1618,7 +1647,7 @@ st.sidebar.checkbox(
 )
 st.sidebar.checkbox(
     "Autorizar pesquisa jurídica online",
-    value=True,
+    value=False,
     key="pesquisar_fontes_oficiais",
     help=(
         "Quando ativada, pesquisa fontes oficiais, incluindo o Diário Oficial do RN, "
@@ -1635,7 +1664,9 @@ def monitorar_processo_sei_em_segundo_plano():
     if not robo_monitor.esta_conectado():
         if st.session_state.get("sei_login_confirmado"):
             st.session_state["sei_login_confirmado"] = False
-            st.rerun()
+            # NÃO chamar st.rerun() aqui: o fragment já reexecuta a cada 5s.
+            # Chamar rerun dentro do fragment pode causar loop quando o robô
+            # permanece desconectado por muito tempo.
         return
     if _processar_atribuidos_background(robo_monitor):
         return
@@ -2011,8 +2042,8 @@ if menu == "0. Central de comando":
             with colunas_areas[indice_area % len(colunas_areas)]:
                 icone_area = (
                     f'<span class="home-card-logo"><img src="{LOGO_SEI_DATA_URI}" alt="Logo do SEI-RN"></span>'
-                    if area.get("logo")
-                    else f'<div class="home-card-icon">{area["icone"]}</div>'
+                    if area.get("logo") and LOGO_SEI_DATA_URI
+                    else f'<div class="home-card-icon">{area.get("icone", "◉")}</div>'
                 )
                 resumo_dinamico = (
                     dados_painel["resumo_card"].get(area["id"], area["resumo"])
