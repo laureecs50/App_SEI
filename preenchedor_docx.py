@@ -3,6 +3,7 @@
 # Formatação padrão ABNT / Governo do Estado do Rio Grande do Norte
 
 import io
+import re
 from pathlib import Path
 from typing import Dict, Any, Optional
 
@@ -37,6 +38,7 @@ def gerar_docx_minuta(
     texto_minuta: str,
     dados_processo: Optional[Dict[str, Any]] = None,
     orgao: str = "SECRETARIA DE ESTADO DA ADMINISTRAÇÃO - SEAD/RN",
+    destacar_campos_pendentes: bool = False,
 ) -> bytes:
     """
     Gera um arquivo .docx completo com cabeçalho institucional do Estado do RN,
@@ -127,6 +129,24 @@ def gerar_docx_minuta(
 
     # 4. Corpo do Documento (Parágrafos)
     linhas = texto_minuta.split("\n")
+
+    def adicionar_runs_formatados(paragrafo, texto, tamanho, negrito, cor):
+        partes = re.split(r"(\[[^\]\r\n]{1,160}\])", texto)
+        for parte in partes:
+            if not parte:
+                continue
+            run = paragrafo.add_run(parte)
+            run.font.name = "Arial"
+            run.font.size = Pt(tamanho)
+            run.font.bold = negrito
+            cor_run = (
+                RGBColor(198, 40, 40)
+                if destacar_campos_pendentes
+                and re.fullmatch(r"\[[^\]\r\n]{1,160}\]", parte)
+                else cor
+            )
+            run.font.color.rgb = cor_run
+
     for linha in linhas:
         l = linha.strip()
         if not l:
@@ -140,25 +160,21 @@ def gerar_docx_minuta(
         if (l.startswith(("1.", "2.", "3.", "4.", "5.", "6.")) and len(l) < 60) or l.isupper() and len(l) < 40:
             p.alignment = WD_ALIGN_PARAGRAPH.LEFT
             p.paragraph_format.space_before = Pt(10)
-            run = p.add_run(l)
-            run.font.name = "Arial"
-            run.font.size = Pt(10.5)
-            run.font.bold = True
-            run.font.color.rgb = RGBColor(15, 43, 72)
+            adicionar_runs_formatados(
+                p, l, 10.5, True, RGBColor(15, 43, 72)
+            )
         elif l.startswith(("[Nome", "Fiscal", "Comissão", "Gestor", "Secretaria")):
             p.alignment = WD_ALIGN_PARAGRAPH.CENTER
             p.paragraph_format.space_before = Pt(14)
-            run = p.add_run(l)
-            run.font.name = "Arial"
-            run.font.size = Pt(10)
-            run.font.bold = True
+            adicionar_runs_formatados(
+                p, l, 10, True, RGBColor(20, 20, 20)
+            )
         else:
             p.alignment = WD_ALIGN_PARAGRAPH.JUSTIFY
             p.paragraph_format.first_line_indent = Inches(0.5)
-            run = p.add_run(l)
-            run.font.name = "Arial"
-            run.font.size = Pt(10.5)
-            run.font.color.rgb = RGBColor(20, 20, 20)
+            adicionar_runs_formatados(
+                p, l, 10.5, False, RGBColor(20, 20, 20)
+            )
 
     # Salva em memória buffer
     buffer = io.BytesIO()

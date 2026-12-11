@@ -19,6 +19,9 @@ from utils import (
     identificar_orgao,
     identificar_regime_legal,
     identificar_tipo_processo,
+    identificar_categoria_objeto,
+    identificar_modalidade_licitacao,
+    identificar_fase_licitacao,
     extrair_ids_documento,
     extrair_contratos,
     extrair_aditivos,
@@ -59,6 +62,9 @@ def extrair_dados_locais(texto: str, numero: Optional[str] = None) -> Dict[str, 
         "orgao": orgao,
         "regime_legal": regime_info,
         "tipo_processo": tipo,
+        "categoria_objeto": identificar_categoria_objeto(texto),
+        "modalidade_licitacao": identificar_modalidade_licitacao(texto),
+        "fase_licitacao": identificar_fase_licitacao(texto),
         "ids_documentos": extrair_ids_documento(texto),
         "documentos_sei": [
             {"id_documento": documento_id, "nome": "Documento citado no texto; tipo não classificado"}
@@ -96,6 +102,7 @@ def analisar(
     permitir_ia_externa: bool = False,
     pesquisar_fontes_oficiais: bool = False,
     processos_relacionados_confirmados: Optional[List[str]] = None,
+    documentos_modelo: Optional[List[Dict[str, Any]]] = None,
 ) -> Dict[str, Any]:
     """
     Analisa individualmente o processo SEI em tela ou recebido via PDF/Robô:
@@ -136,6 +143,7 @@ def analisar(
                 permitir_ia_externa=permitir_ia_externa,
                 pesquisar_fontes_oficiais=pesquisar_fontes_oficiais,
                 escopo_leitura=escopo_leitura,
+                documentos_modelo=documentos_modelo,
             )
         except Exception as e:
             ia_resultado = {
@@ -151,6 +159,39 @@ def analisar(
             "urgencia": "MÉDIA",
             "proximos_passos": "Proceder com a conferência e despacho de tramitação",
         }
+
+    categoria_objeto = local["categoria_objeto"]
+    if categoria_objeto == "NÃO IDENTIFICADA":
+        categoria_objeto = (
+            ia_resultado.get("categoria_objeto") or categoria_objeto
+        )
+    tema_candidato = str(ia_resultado.get("tema") or "").strip()
+    temas_genericos = {
+        "processo administrativo sei-rn",
+        f"processo de {local['tipo_processo']}".casefold(),
+        f"gestão de {local['tipo_processo']}".casefold(),
+        f"gestao de {local['tipo_processo']}".casefold(),
+    }
+    objeto_licitacao = (
+        ia_resultado.get("objeto_licitacao")
+        or (
+            tema_candidato
+            if tema_candidato.casefold() not in temas_genericos
+            else "NÃO IDENTIFICADO"
+        )
+    )
+    for campo, valor_local in (
+        ("modalidade_licitacao", local["modalidade_licitacao"]),
+        ("fase_licitacao", local["fase_licitacao"]),
+    ):
+        valor_ia = ia_resultado.get(campo)
+        ia_resultado[campo] = (
+            valor_local
+            if valor_local not in {"NÃO IDENTIFICADA", "MÚLTIPLAS MENÇÕES — CONFIRMAR"}
+            else valor_ia or valor_local
+        )
+    ia_resultado["categoria_objeto"] = categoria_objeto
+    ia_resultado["objeto_licitacao"] = objeto_licitacao
 
     # Mescla órgão e tipo refinados
     orgao_final = local["orgao"]
@@ -176,6 +217,10 @@ def analisar(
         "processos_relacionados": local.get("processos_relacionados", []),
         "documentos_em_processos_relacionados": local.get("documentos_em_processos_relacionados", []),
         "tema": ia_resultado.get("tema") or local["tipo_processo"],
+        "categoria_objeto": categoria_objeto,
+        "objeto_licitacao": objeto_licitacao,
+        "modalidade_licitacao": ia_resultado["modalidade_licitacao"],
+        "fase_licitacao": ia_resultado["fase_licitacao"],
     }
 
     # 3. Orientação de Próximas Ações e Geração de Minuta Acertada
@@ -186,7 +231,10 @@ def analisar(
         resumo_ia = str(ia_resultado.get("resumo", ""))
         modelo_ia_desc = (
             "Heurística local — IA indisponível"
-            if resumo_ia.startswith("[IA indisponível:")
+            if resumo_ia.startswith((
+                "[IA indisponível:",
+                "[Diagnóstico gerado por regras locais - IA offline:",
+            ))
             else "IA assistiva (provedor conforme configuração)"
         )
     else:
@@ -200,6 +248,10 @@ def analisar(
         orgao=orgao_final,
         regime_legal=local["regime_legal"]["regime"],
         tipo_processo=tipo_final,
+        categoria_objeto=categoria_objeto,
+        objeto_licitacao=objeto_licitacao,
+        modalidade_licitacao=ia_resultado["modalidade_licitacao"],
+        fase_licitacao=ia_resultado["fase_licitacao"],
         urgencia=urgencia_final,
         caminho_pdf=str(caminho_pdf) if caminho_pdf else "",
         ids_documentos=", ".join(local["ids_documentos"]),

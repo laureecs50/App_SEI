@@ -3,32 +3,52 @@
 
 import re
 import time
+import uuid
+import logging
+import os
+import socket
+from concurrent.futures import ThreadPoolExecutor
+from functools import lru_cache
 from urllib.parse import parse_qs, urljoin, urlparse
 from pathlib import Path
+from threading import RLock
 from typing import Dict, Any, Optional, List, Callable
+import unicodedata
 
 from selenium import webdriver
 from selenium.webdriver.common.by import By
 from selenium.webdriver.support.ui import WebDriverWait
 from selenium.webdriver.support import expected_conditions as EC
-from selenium.common.exceptions import TimeoutException, WebDriverException
+from selenium.common.exceptions import (
+    InvalidSessionIdException,
+    NoSuchWindowException,
+    TimeoutException,
+    WebDriverException,
+)
 from selenium.webdriver.chrome.service import Service
 from webdriver_manager.chrome import ChromeDriverManager
 
 try:
     from pypdf import PdfReader
+    from pypdf.errors import PdfReadError
 except ImportError:
     from PyPDF2 import PdfReader
+    from PyPDF2.errors import PdfReadError
 
 from banco import (
     atualizar_leitura_processo_sei,
     inicializar,
     ja_analisado,
+    obter_documentos_sei_cache,
+    obter_processo,
     salvar_indice_processo_sei,
+    salvar_documento_sei_cache,
 )
-from analisador_sei import analisar
+from analisador_sei import analisar, extrair_dados_locais
 from utils import extrair_numero_processo, normalizar_processo
 from processos_relacionados import localizar_relacionados
+
+LOGGER = logging.getLogger(__name__)
 
 # ------------------------------------------------------------------
 # CONFIGURAÇÕES
@@ -38,6 +58,212 @@ PASTA_PDF = BASE_DIR / "pdfs_processos"
 PASTA_PDF.mkdir(parents=True, exist_ok=True)
 
 URL_SEI = "https://sei.rn.gov.br/sei/"
+URL_SEI_CONTROLE_PROCESSOS = (
+    f"{URL_SEI}controlador.php?acao=procedimento_controlar"
+    "&infra_sistema=100000100&infra_unidade_atual=110001319"
+)
+PASTA_PERFIL_SEI = BASE_DIR / "dados" / "perfil_chrome_sei"
+ARQUIVO_PORTA_DEBUGGER_SEI = BASE_DIR / "dados" / "sei_chrome_debugger_port.txt"
+ARQUIVO_ULTIMA_PAGINA_SEI = BASE_DIR / "dados" / "ultima_pagina_sei.txt"
+
+
+def _definir_pasta_referencias_pdf() -> Path:
+    configurada = os.getenv("SEI_EXEMPLOS_PDF_DIR")
+    if configurada and configurada.strip():
+        return Path(configurada).expanduser()
+    if os.name == "nt":
+        return Path(r"N:\LAUREE\Todo_processo_SEI_Policlinica_canguaretama")
+    return BASE_DIR / "referencias_sei"
+
+
+PASTA_REFERENCIAS_PDF = _definir_pasta_referencias_pdf()
+
+
+def _assinatura_referencias_pdf() -> tuple:
+    if not PASTA_REFERENCIAS_PDF.is_dir():
+        return ()
+
+    por_processo = {}
+    for caminho in PASTA_REFERENCIAS_PDF.glob("*.pdf"):
+        identificador = re.search(
+            r"SEI_(\d{8}\.\d{6})_(\d{4})_(\d{2})",
+            caminho.name,
+            re.IGNORECASE,
+        )
+        if not identificador:
+            continue
+        try:
+            estat = caminho.stat()
+        except OSError as erro:
+            LOGGER.warning("Não foi possível consultar o PDF de referência %s: %s", caminho, erro)
+            continue
+
+        numero = (
+            f"{identificador.group(1)}/"
+            f"{identificador.group(2)}-{identificador.group(3)}"
+        )
+        duplicata = bool(re.search(r"\s\(\d+\)\.pdf$", caminho.name, re.IGNORECASE))
+        candidato = (
+            str(caminho),
+            numero,
+            estat.st_mtime_ns,
+            estat.st_size,
+            duplicata,
+        )
+        anterior = por_processo.get(numero)
+        if anterior is None or (duplicata, -estat.st_mtime_ns) < (
+            anterior[4],
+            -anterior[2],
+        ):
+            por_processo[numero] = candidato
+
+    return tuple(
+        (caminho, numero, alterado, tamanho)
+        for caminho, numero, alterado, tamanho, _ in sorted(
+            por_processo.values(),
+            key=lambda item: item[1],
+        )
+    )
+
+
+@lru_cache(maxsize=2)
+def _carregar_referencias_pdf_cacheadas(
+    assinatura: tuple,
+) -> tuple:
+    referencias = []
+    for caminho, numero, alterado, _tamanho in assinatura:
+        try:
+            leitor = PdfReader(caminho, strict=False)
+            quantidade_paginas = len(leitor.pages)
+            indices = sorted(
+                set(
+                    list(range(min(6, quantidade_paginas)))
+                    + list(range(max(6, quantidade_paginas - 10), quantidade_paginas))
+                )
+            )
+            paginas = []
+            for indice in indices:
+                texto = leitor.pages[indice].extract_text() or ""
+                if texto.strip():
+                    paginas.append({
+                        "pagina": indice + 1,
+                        "texto": texto[:5000],
+                    })
+        except (OSError, PdfReadError, ValueError) as erro:
+            LOGGER.warning("Não foi possível ler o PDF de referência %s: %s", caminho, erro)
+            continue
+
+        if not paginas:
+            LOGGER.warning("O PDF de referência %s não possui texto extraível.", caminho)
+            continue
+
+        texto_indice = "\n\n".join(pagina["texto"] for pagina in paginas)
+        metadados = extrair_dados_locais(texto_indice, numero)
+        referencias.append({
+            "numero_processo": numero,
+            "nome_documento": (
+                "Processo completo - referência Policlínica de Canguaretama"
+            ),
+            "tipo_documental": "PROCESSO COMPLETO",
+            "data_coleta": time.strftime("%Y-%m-%d", time.localtime(alterado / 1e9)),
+            "texto": texto_indice,
+            "_caminho_pdf_referencia": caminho,
+            "_paginas_pdf_referencia": tuple(paginas),
+            "_metadados_pdf_referencia": metadados,
+        })
+    return tuple(referencias)
+
+
+def _obter_referencias_pdf() -> List[Dict[str, Any]]:
+    assinatura = _assinatura_referencias_pdf()
+    if not assinatura:
+        return []
+    return list(_carregar_referencias_pdf_cacheadas(assinatura))
+
+
+def _url_sei_valida(url: str) -> bool:
+    pagina = urlparse(str(url or ""))
+    origem = urlparse(URL_SEI)
+    return (
+        pagina.scheme == origem.scheme
+        and pagina.netloc.casefold() == origem.netloc.casefold()
+        and not pagina.username
+        and not pagina.password
+    )
+
+
+def _ultima_pagina_sei() -> str:
+    if not ARQUIVO_ULTIMA_PAGINA_SEI.exists():
+        return URL_SEI_CONTROLE_PROCESSOS
+    url = ARQUIVO_ULTIMA_PAGINA_SEI.read_text(encoding="utf-8").strip()
+    if not _url_sei_valida(url):
+        raise ValueError("A última página salva não pertence ao portal oficial do SEI-RN.")
+    return url
+
+
+def _salvar_ultima_pagina_sei(url: str) -> None:
+    if not _url_sei_valida(url):
+        return
+    if (
+        ARQUIVO_ULTIMA_PAGINA_SEI.exists()
+        and ARQUIVO_ULTIMA_PAGINA_SEI.read_text(encoding="utf-8").strip() == url
+    ):
+        return
+    ARQUIVO_ULTIMA_PAGINA_SEI.parent.mkdir(parents=True, exist_ok=True)
+    temporario = ARQUIVO_ULTIMA_PAGINA_SEI.with_suffix(".tmp")
+    temporario.write_text(url, encoding="utf-8")
+    temporario.replace(ARQUIVO_ULTIMA_PAGINA_SEI)
+
+
+def _endereco_debugger_chrome() -> str:
+    arquivos_porta = (
+        PASTA_PERFIL_SEI / "DevToolsActivePort",
+        ARQUIVO_PORTA_DEBUGGER_SEI,
+    )
+    for arquivo in arquivos_porta:
+        try:
+            linhas = arquivo.read_text(encoding="utf-8").splitlines()
+        except FileNotFoundError:
+            continue
+        except OSError as erro:
+            LOGGER.warning(
+                "Não foi possível ler a porta de depuração do Chrome %s: %s",
+                arquivo,
+                erro,
+            )
+            continue
+        if not linhas or not linhas[0].strip().isdigit():
+            continue
+        porta = int(linhas[0].strip())
+        if not 1 <= porta <= 65535:
+            continue
+        try:
+            with socket.create_connection(("127.0.0.1", porta), timeout=0.25):
+                return f"127.0.0.1:{porta}"
+        except OSError:
+            continue
+    return ""
+
+
+def _salvar_porta_debugger_chrome(driver: webdriver.Chrome) -> None:
+    opcoes_chrome = (
+        getattr(driver, "capabilities", None) or {}
+    ).get("goog:chromeOptions") or {}
+    endereco = str(opcoes_chrome.get("debuggerAddress") or "").strip()
+    porta = urlparse(f"http://{endereco}").port if endereco else None
+    if porta is None:
+        try:
+            linhas = (PASTA_PERFIL_SEI / "DevToolsActivePort").read_text(
+                encoding="utf-8"
+            ).splitlines()
+            porta = int(linhas[0].strip()) if linhas else None
+        except (OSError, ValueError):
+            porta = None
+    if porta is None or not 1 <= porta <= 65535:
+        LOGGER.warning("O Chrome não informou uma porta de depuração reutilizável.")
+        return
+    ARQUIVO_PORTA_DEBUGGER_SEI.parent.mkdir(parents=True, exist_ok=True)
+    ARQUIVO_PORTA_DEBUGGER_SEI.write_text(str(porta), encoding="utf-8")
 
 
 def _id_procedimento_url(url: str) -> str:
@@ -46,16 +272,225 @@ def _id_procedimento_url(url: str) -> str:
     return match.group(1) if match else ""
 
 
-def _aba_corresponde_processo(
-    aba: Dict[str, str],
-    numero: str = "",
-    id_procedimento: str = "",
-) -> bool:
-    """Confirma se uma aba SEI corresponde a um processo relacionado identificado."""
-    if numero and aba.get("numero"):
-        if normalizar_processo(numero) == normalizar_processo(aba["numero"]):
-            return True
-    return bool(id_procedimento and aba.get("id_procedimento") == id_procedimento)
+def _selecionar_documentos_modelo(
+    documentos_atuais: List[Dict[str, Any]],
+    processos_atuais: List[str],
+    limite: int = 3,
+    contexto_atual: Optional[Dict[str, Any]] = None,
+) -> List[Dict[str, Any]]:
+    """Seleciona exemplos de processos anteriores com natureza semelhante."""
+    palavras_ignoradas = {
+        "para", "com", "dos", "das", "uma", "por", "seus", "suas",
+        "sobre", "este", "esta", "processo", "documento", "documentos",
+        "sei", "informacao", "unidade", "administrativo",
+    }
+
+    def termos(texto: Any) -> set:
+        normalizado = unicodedata.normalize("NFKD", str(texto or "").casefold())
+        normalizado = "".join(
+            caractere for caractere in normalizado
+            if not unicodedata.combining(caractere)
+        )
+        return {
+            termo
+            for termo in re.findall(r"[^\W_]{4,}", normalizado)
+            if termo not in palavras_ignoradas
+        }
+
+    def valor_metadado(dados: Dict[str, Any], campo: str) -> str:
+        valor = dados.get(campo)
+        if isinstance(valor, dict):
+            valor = valor.get("regime")
+        resultado = re.sub(r"\s+", " ", str(valor or "").strip()).casefold()
+        if resultado in {
+            "",
+            "geral",
+            "não identificado",
+            "nao identificado",
+            "não identificada",
+            "nao identificada",
+        }:
+            return ""
+        return resultado
+
+    campos_semelhanca = (
+        "tipo_processo",
+        "categoria_objeto",
+        "objeto_licitacao",
+        "modalidade_licitacao",
+        "fase_licitacao",
+        "regime_legal",
+    )
+    metadados_atuais = {
+        campo: valor_metadado(contexto_atual or {}, campo)
+        for campo in campos_semelhanca
+    }
+    termos_titulos_atuais = set()
+    termos_conteudo_atual = set()
+    for documento in documentos_atuais:
+        termos_titulos_atuais.update(
+            termos(documento.get("nome") or documento.get("nome_documento"))
+        )
+        termos_conteudo_atual.update(termos(str(documento.get("texto") or "")[:2500]))
+    termos_atuais = (
+        termos_titulos_atuais
+        | termos_conteudo_atual
+        | termos(" ".join(metadados_atuais.values()))
+    )
+    if not termos_atuais or limite < 1:
+        return []
+
+    processos_excluidos = {
+        re.sub(r"\D", "", processo)
+        for processo in processos_atuais
+        if re.sub(r"\D", "", processo)
+    }
+    candidatos = []
+    metadados_por_processo = {}
+    registros_referencia = [
+        *obter_documentos_sei_cache(limite=500),
+        *_obter_referencias_pdf(),
+    ]
+    for registro in registros_referencia:
+        processo = str(registro.get("numero_processo") or "").strip()
+        processo_normalizado = re.sub(r"\D", "", processo)
+        if not processo_normalizado or processo_normalizado in processos_excluidos:
+            continue
+        nome = str(registro.get("nome_documento") or "").strip()
+        texto = str(registro.get("texto") or "").strip()
+        if not texto:
+            continue
+        if processo_normalizado not in metadados_por_processo:
+            metadados_por_processo[processo_normalizado] = dict(
+                registro.get("_metadados_pdf_referencia") or {}
+            )
+            metadados_por_processo[processo_normalizado].update(
+                obter_processo(processo) or {}
+            )
+        processo_referencia = metadados_por_processo[processo_normalizado]
+        metadados_referencia = {
+            campo: valor_metadado(processo_referencia, campo)
+            for campo in campos_semelhanca
+        }
+        iguais = {
+            campo
+            for campo in campos_semelhanca
+            if metadados_atuais[campo]
+            and metadados_atuais[campo] == metadados_referencia[campo]
+        }
+        if (
+            metadados_atuais["regime_legal"]
+            and metadados_referencia["regime_legal"]
+            and metadados_atuais["regime_legal"] != metadados_referencia["regime_legal"]
+        ):
+            continue
+
+        termos_texto_referencia = termos(texto)
+        titulo_compartilhado = termos_titulos_atuais.intersection(
+            termos(nome) | termos(str(registro.get("tipo_documental") or ""))
+        )
+        conteudo_compartilhado = termos_conteudo_atual.intersection(
+            termos_texto_referencia
+        )
+        correspondencia_semantica = bool(
+            iguais.intersection(
+                {
+                    "tipo_processo",
+                    "categoria_objeto",
+                    "objeto_licitacao",
+                    "regime_legal",
+                }
+            )
+            or len(conteudo_compartilhado) >= 3
+        )
+        if any(metadados_atuais.values()) and not correspondencia_semantica:
+            continue
+        if not any(metadados_atuais.values()) and not titulo_compartilhado:
+            continue
+
+        paginas_pdf = registro.get("_paginas_pdf_referencia") or ()
+        if paginas_pdf:
+            paginas_ranqueadas = sorted(
+                (
+                    (
+                        len(termos_atuais.intersection(termos(pagina["texto"]))),
+                        pagina["pagina"],
+                        pagina["texto"],
+                    )
+                    for pagina in paginas_pdf
+                    if pagina.get("texto")
+                ),
+                key=lambda pagina: (pagina[0], pagina[1]),
+                reverse=True,
+            )
+            partes_trecho = []
+            caracteres_trecho = 0
+            for _pontuacao, pagina_numero, texto_pagina in paginas_ranqueadas:
+                restante = 2500 - caracteres_trecho
+                if restante <= 0:
+                    break
+                parte = f"[Página {pagina_numero}]\n{texto_pagina[:restante]}"
+                partes_trecho.append(parte)
+                caracteres_trecho += len(parte)
+            trecho_modelo = "\n\n".join(partes_trecho)
+        else:
+            trecho_modelo = texto[:2500]
+
+        modelo = {
+            "processo": processo,
+            "nome": nome or "Documento SEI",
+            "id_documento": str(registro.get("id_documento") or ""),
+            "data_coleta": str(registro.get("data_coleta") or ""),
+            "texto": trecho_modelo,
+        }
+        for campo in (
+            "categoria_objeto",
+            "objeto_licitacao",
+            "modalidade_licitacao",
+            "fase_licitacao",
+            "tipo_processo",
+            "regime_legal",
+        ):
+            modelo[campo] = str(processo_referencia.get(campo) or "")
+        pontuacao = (
+            4 * ("tipo_processo" in iguais)
+            + 3 * ("categoria_objeto" in iguais)
+            + 3 * ("objeto_licitacao" in iguais)
+            + 2 * ("regime_legal" in iguais)
+            + 2 * ("modalidade_licitacao" in iguais)
+            + ("fase_licitacao" in iguais)
+            + min(len(titulo_compartilhado), 3)
+            + min(len(conteudo_compartilhado), 5)
+            + 2 * bool(registro.get("_caminho_pdf_referencia"))
+        )
+        candidatos.append((pontuacao, modelo, processo_normalizado))
+
+    candidatos.sort(key=lambda candidato: candidato[0], reverse=True)
+    modelos = []
+    processos_incluidos = set()
+    for _, modelo, processo_normalizado in candidatos:
+        if processo_normalizado in processos_incluidos:
+            continue
+        modelos.append(modelo)
+        processos_incluidos.add(processo_normalizado)
+        if len(modelos) >= limite:
+            break
+    return modelos
+
+
+def selecionar_documentos_modelo(
+    documentos_atuais: List[Dict[str, Any]],
+    processos_atuais: List[str],
+    limite: int = 3,
+    contexto_atual: Optional[Dict[str, Any]] = None,
+) -> List[Dict[str, Any]]:
+    """Seleciona exemplos locais de outros processos por semelhança documental."""
+    return _selecionar_documentos_modelo(
+        documentos_atuais=documentos_atuais,
+        processos_atuais=processos_atuais,
+        limite=limite,
+        contexto_atual=contexto_atual,
+    )
 
 
 # ==============================================================================
@@ -64,62 +499,267 @@ def _aba_corresponde_processo(
 
 class GerenciadorSEI:
     _instancia = None
+    _instancia_lock = RLock()
 
     def __init__(self):
         self.driver: Optional[webdriver.Chrome] = None
         self.ultimo_processo_lido: Optional[Dict[str, Any]] = None
         self.status: str = "DESCONECTADO"
+        self._executor = ThreadPoolExecutor(
+            max_workers=1,
+            thread_name_prefix="sei-browser",
+        )
+        self._navegador_lock = RLock()
+        self._tarefa_lock = RLock()
+        self._tarefa_future = None
+        self._tarefa_id = ""
+        self._tarefa_tipo = ""
+        self._tarefa_status = "OCIOSO"
+        self._tarefa_resultado = None
+        self._tarefa_erro = ""
+        self._tarefa_progresso: Dict[str, Any] = {}
 
     @classmethod
     def obter_instancia(cls):
-        if cls._instancia is None:
-            cls._instancia = GerenciadorSEI()
-        return cls._instancia
+        with cls._instancia_lock:
+            if cls._instancia is None:
+                cls._instancia = GerenciadorSEI()
+            return cls._instancia
 
     def esta_conectado(self) -> bool:
         """Verifica se o navegador está aberto e respondendo."""
         if self.driver is None:
             return False
+        with self._tarefa_lock:
+            if self._tarefa_future and not self._tarefa_future.done():
+                return True
         try:
-            _ = self.driver.current_url
-            return True
-        except Exception:
+            url_atual = self.driver.current_url
+        except (InvalidSessionIdException, NoSuchWindowException):
             self.driver = None
             self.status = "DESCONECTADO"
             return False
+        _salvar_ultima_pagina_sei(url_atual)
+        return True
 
     def abrir_navegador(self) -> webdriver.Chrome:
         """
         Abre o Google Chrome no SEI-RN.
         Se já estiver aberto, apenas foca na janela e NÃO abre outra aba/janela!
         """
-        if self.esta_conectado():
-            self.status = "CONECTADO"
+        with self._navegador_lock:
+            if self.esta_conectado():
+                self.status = "CONECTADO"
+                return self.driver
+
+            inicializar()
+
+            opts = webdriver.ChromeOptions()
+            endereco_debugger = _endereco_debugger_chrome()
+            if endereco_debugger:
+                opts.add_experimental_option("debuggerAddress", endereco_debugger)
+                service = Service(ChromeDriverManager().install())
+                self.driver = webdriver.Chrome(service=service, options=opts)
+                self.status = "CONECTADO"
+                _salvar_porta_debugger_chrome(self.driver)
+                _salvar_ultima_pagina_sei(self.driver.current_url)
+                return self.driver
+
+            opts.add_argument("--start-maximized")
+            opts.add_argument("--disable-blink-features=AutomationControlled")
+            opts.add_argument("--disable-background-timer-throttling")
+            opts.add_argument("--disable-renderer-backgrounding")
+            opts.add_argument("--disable-backgrounding-occluded-windows")
+            opts.add_argument(f"--user-data-dir={PASTA_PERFIL_SEI.resolve()}")
+            prefs = {
+                "credentials_enable_service": False,
+                "profile.password_manager_enabled": False,
+                "download.default_directory": str(PASTA_PDF.absolute()),
+                "download.prompt_for_download": False,
+                "plugins.always_open_pdf_externally": True,
+            }
+            opts.add_experimental_option("prefs", prefs)
+            opts.add_experimental_option("excludeSwitches", ["enable-automation"])
+
+            service = Service(ChromeDriverManager().install())
+            self.driver = webdriver.Chrome(service=service, options=opts)
+            _salvar_porta_debugger_chrome(self.driver)
+            self.driver.get(_ultima_pagina_sei())
+            self.status = "AGUARDANDO_LOGIN"
             return self.driver
 
-        inicializar()
+    def _executar_tarefa_background(
+        self,
+        tarefa_id: str,
+        funcao: Callable,
+        args: tuple,
+        kwargs: Dict[str, Any],
+    ) -> Any:
+        with self._tarefa_lock:
+            if self._tarefa_id == tarefa_id:
+                self._tarefa_status = "EM_EXECUCAO"
+        try:
+            with self._navegador_lock:
+                resultado = funcao(*args, **kwargs)
+        except Exception as erro:
+            with self._tarefa_lock:
+                if self._tarefa_id == tarefa_id:
+                    self._tarefa_erro = str(erro)
+                    self._tarefa_status = "FALHA"
+                    if isinstance(
+                        erro,
+                        (InvalidSessionIdException, NoSuchWindowException),
+                    ):
+                        self.driver = None
+                        self.status = "DESCONECTADO"
+            raise
+        with self._tarefa_lock:
+            if self._tarefa_id == tarefa_id:
+                self._tarefa_resultado = resultado
+                self._tarefa_status = "CONCLUIDA"
+                if isinstance(resultado, dict):
+                    mensagem = resultado.get("mensagem", "Leitura concluída.")
+                elif isinstance(resultado, list):
+                    mensagem = f"Leitura concluída para {len(resultado)} processo(s)."
+                else:
+                    mensagem = "Leitura concluída."
+                self._tarefa_progresso = {
+                    "percentual": 1.0,
+                    "mensagem": mensagem,
+                }
+        return resultado
 
-        opts = webdriver.ChromeOptions()
-        opts.add_argument("--start-maximized")
-        opts.add_argument("--disable-blink-features=AutomationControlled")
-        opts.add_argument("--disable-background-timer-throttling")
-        opts.add_argument("--disable-renderer-backgrounding")
-        opts.add_argument("--disable-backgrounding-occluded-windows")
-        prefs = {
-            "credentials_enable_service": False,
-            "profile.password_manager_enabled": False,
-            "download.default_directory": str(PASTA_PDF.absolute()),
-            "download.prompt_for_download": False,
-            "plugins.always_open_pdf_externally": True,
-        }
-        opts.add_experimental_option("prefs", prefs)
-        opts.add_experimental_option("excludeSwitches", ["enable-automation"])
+    def _iniciar_tarefa_background(
+        self,
+        tipo: str,
+        funcao: Callable,
+        args: tuple = (),
+        kwargs: Optional[Dict[str, Any]] = None,
+    ) -> Dict[str, Any]:
+        """Agenda uma única operação do SEI no executor serial do navegador."""
+        with self._tarefa_lock:
+            if self.tarefa_background_ativa():
+                return self.status_tarefa_background()
 
-        service = Service(ChromeDriverManager().install())
-        self.driver = webdriver.Chrome(service=service, options=opts)
-        self.driver.get(URL_SEI)
-        self.status = "AGUARDANDO_LOGIN"
-        return self.driver
+            self._tarefa_id = str(uuid.uuid4())
+            tarefa_id = self._tarefa_id
+            self._tarefa_tipo = tipo
+            self._tarefa_status = "AGENDADA"
+            self._tarefa_erro = ""
+            self._tarefa_resultado = None
+            self._tarefa_progresso = {}
+            self._tarefa_future = self._executor.submit(
+                self._executar_tarefa_background,
+                tarefa_id,
+                funcao,
+                args,
+                kwargs or {},
+            )
+        return self.status_tarefa_background()
+
+    def iniciar_leitura_lista_background(
+        self,
+        progresso: Optional[Callable[[int, int, Dict[str, Any]], None]] = None,
+    ) -> Dict[str, Any]:
+        """Agenda uma única leitura da lista atual no Chrome controlado pelo robô."""
+        return self._iniciar_tarefa_background(
+            "LISTA",
+            self.ler_processos_lista_atual,
+            kwargs={"progresso": progresso},
+        )
+
+    def iniciar_leitura_processo_tela_background(
+        self,
+        permitir_ia_externa: bool = False,
+        pesquisar_fontes_oficiais: bool = False,
+    ) -> Dict[str, Any]:
+        """Agenda leitura do processo em foco e de seus vínculos confirmados."""
+        return self._iniciar_tarefa_background(
+            "PROCESSO_TELA",
+            self.capturar_processo_tela_atual,
+            kwargs={
+                "permitir_ia_externa": permitir_ia_externa,
+                "pesquisar_fontes_oficiais": pesquisar_fontes_oficiais,
+            },
+        )
+
+    def iniciar_leitura_processo_id_background(
+        self,
+        id_procedimento: str,
+        permitir_ia_externa: bool = False,
+        pesquisar_fontes_oficiais: bool = False,
+    ) -> Dict[str, Any]:
+        """Abre e lê um processo identificado sem bloquear a interface do app."""
+        return self._iniciar_tarefa_background(
+            "PROCESSO_ID",
+            self._abrir_e_capturar_processo,
+            args=(id_procedimento,),
+            kwargs={
+                "permitir_ia_externa": permitir_ia_externa,
+                "pesquisar_fontes_oficiais": pesquisar_fontes_oficiais,
+            },
+        )
+
+    def iniciar_leitura_atribuidos_background(
+        self,
+        limite: Optional[int] = None,
+        permitir_ia_externa: bool = False,
+        pesquisar_fontes_oficiais: bool = False,
+    ) -> Dict[str, Any]:
+        """Agenda a leitura de processos atribuídos sem bloquear as áreas do app."""
+        return self._iniciar_tarefa_background(
+            "ATRIBUIDOS",
+            self.varrer_processos_atribuidos,
+            kwargs={
+                "limite": limite,
+                "permitir_ia_externa": permitir_ia_externa,
+                "pesquisar_fontes_oficiais": pesquisar_fontes_oficiais,
+            },
+        )
+
+    def _abrir_e_capturar_processo(
+        self,
+        id_procedimento: str,
+        permitir_ia_externa: bool = False,
+        pesquisar_fontes_oficiais: bool = False,
+    ) -> Dict[str, Any]:
+        if not self.esta_conectado():
+            return {
+                "sucesso": False,
+                "mensagem": "Conecte-se ao SEI pelo Chrome controlado pelo robô.",
+            }
+        self.driver.get(
+            f"{URL_SEI}controlador.php?acao=procedimento_trabalhar"
+            f"&id_procedimento={id_procedimento}"
+        )
+        return self.capturar_processo_tela_atual(
+            permitir_ia_externa=permitir_ia_externa,
+            pesquisar_fontes_oficiais=pesquisar_fontes_oficiais,
+        )
+
+    def status_tarefa_background(self) -> Dict[str, Any]:
+        """Retorna o estado atual da leitura sem enviar comandos ao Chrome."""
+        with self._tarefa_lock:
+            ativa = bool(self._tarefa_future and not self._tarefa_future.done())
+            futuro = self._tarefa_future
+            status = {
+                "id": self._tarefa_id,
+                "tipo": self._tarefa_tipo,
+                "ativa": ativa,
+                "status": self._tarefa_status,
+                "erro": self._tarefa_erro,
+                "progresso": dict(self._tarefa_progresso),
+                "resultado": self._tarefa_resultado,
+            }
+        if futuro is not None and futuro.done():
+            if futuro.cancelled():
+                status["status"] = "CANCELADA"
+        return status
+
+    def tarefa_background_ativa(self) -> bool:
+        """Indica se o executor está usando o navegador neste momento."""
+        with self._tarefa_lock:
+            return bool(self._tarefa_future and not self._tarefa_future.done())
 
     def indexar_processos_lista_atual(self) -> Dict[str, Any]:
         """Indexa apenas os processos visíveis na lista atual do Controle de Processos."""
@@ -137,7 +777,24 @@ class GerenciadorSEI:
                 "sucesso": False,
                 "mensagem": "Abra a lista do SEI-RN no Chrome controlado pelo robô.",
             }
-        texto_tela = driver.find_element(By.TAG_NAME, "body").text or ""
+        texto_tela = ""
+        for tentativa in range(2):
+            try:
+                texto_tela = driver.find_element(By.TAG_NAME, "body").text or ""
+                break
+            except WebDriverException as erro:
+                if tentativa:
+                    return {
+                        "sucesso": False,
+                        "mensagem": (
+                            "Não foi possível estabilizar a tela da lista do SEI "
+                            f"após duas tentativas: {erro}"
+                        ),
+                        "processos": [],
+                        "quantidade": 0,
+                        "erros": [str(erro)],
+                    }
+                time.sleep(0.5)
         acao = (parametros.get("acao") or [""])[0]
         eh_controle = acao == "procedimento_controlar" or (
             "Processos recebidos" in texto_tela
@@ -167,47 +824,75 @@ class GerenciadorSEI:
         encontrados = {}
         erros = []
 
-        for elemento in driver.find_elements(By.TAG_NAME, "a"):
-            href = elemento.get_attribute("href") or ""
-            url_processo = urljoin(url_lista, href) if href else ""
-            id_procedimento = _id_procedimento_url(url_processo)
-            onclick = elemento.get_attribute("onclick") or ""
-            if not id_procedimento:
-                match_id = re.search(
-                    r"id_procedimento[^0-9]{0,20}(\d+)",
-                    onclick,
-                    re.IGNORECASE,
-                )
-                id_procedimento = match_id.group(1) if match_id else ""
-            if not id_procedimento:
-                continue
-            host = (urlparse(url_processo).hostname or "").lower()
-            if host and host != "sei.rn.gov.br":
-                continue
-            if not host:
-                url_processo = (
-                    f"{URL_SEI}controlador.php?acao=procedimento_trabalhar"
-                    f"&id_procedimento={id_procedimento}"
-                )
-
-            texto_linha = elemento.text or ""
+        for tentativa in range(2):
+            falhas_tentativa = []
             try:
-                linhas = elemento.find_elements(By.XPATH, "./ancestor::tr[1]")
-                if linhas and linhas[0].text:
-                    texto_linha = linhas[0].text
+                elementos = driver.find_elements(By.TAG_NAME, "a")
             except WebDriverException as erro:
-                erros.append(
-                    f"Não foi possível ler a linha do procedimento {id_procedimento}: {erro}"
+                falhas_tentativa.append(
+                    f"Não foi possível atualizar os links da lista: {erro}"
                 )
-            numero = extrair_numero_processo(texto_linha) or ""
-            encontrados.setdefault(
-                id_procedimento,
-                {
-                    "id_procedimento": id_procedimento,
-                    "numero_processo": numero,
-                    "url": url_processo,
-                },
-            )
+                elementos = []
+
+            for elemento in elementos:
+                id_procedimento = ""
+                try:
+                    href = elemento.get_attribute("href") or ""
+                    url_processo = urljoin(url_lista, href) if href else ""
+                    id_procedimento = _id_procedimento_url(url_processo)
+                    onclick = elemento.get_attribute("onclick") or ""
+                    if not id_procedimento:
+                        match_id = re.search(
+                            r"id_procedimento[^0-9]{0,20}(\d+)",
+                            onclick,
+                            re.IGNORECASE,
+                        )
+                        id_procedimento = match_id.group(1) if match_id else ""
+                    if not id_procedimento:
+                        continue
+                    host = (urlparse(url_processo).hostname or "").lower()
+                    if host and host != "sei.rn.gov.br":
+                        continue
+                    if not host:
+                        url_processo = (
+                            f"{URL_SEI}controlador.php?acao=procedimento_trabalhar"
+                            f"&id_procedimento={id_procedimento}"
+                        )
+
+                    texto_linha = elemento.text or ""
+                    try:
+                        linhas = elemento.find_elements(
+                            By.XPATH,
+                            "./ancestor::tr[1]",
+                        )
+                        if linhas and linhas[0].text:
+                            texto_linha = linhas[0].text
+                    except WebDriverException as erro:
+                        falhas_tentativa.append(
+                            "Não foi possível ler a linha do procedimento "
+                            f"{id_procedimento}: {erro}"
+                        )
+                    numero = extrair_numero_processo(texto_linha) or ""
+                    encontrados.setdefault(
+                        id_procedimento,
+                        {
+                            "id_procedimento": id_procedimento,
+                            "numero_processo": numero,
+                            "url": url_processo,
+                        },
+                    )
+                except WebDriverException as erro:
+                    identificador = id_procedimento or "sem identificador"
+                    falhas_tentativa.append(
+                        f"Link do procedimento {identificador} ficou desatualizado: {erro}"
+                    )
+
+            if not falhas_tentativa:
+                break
+            if tentativa == 0:
+                time.sleep(0.5)
+            else:
+                erros.extend(falhas_tentativa)
 
         registros = list(encontrados.values())
         for registro in registros:
@@ -267,10 +952,12 @@ class GerenciadorSEI:
                     leitura = self.capturar_processo_tela_atual(
                         permitir_ia_externa=False,
                         pesquisar_fontes_oficiais=False,
-                        ler_abas_relacionadas=False,
                     )
                     escopo = leitura.get("escopo_leitura") or {}
                     analise = leitura.get("analise") or {}
+                    resultado["analise"] = analise
+                    resultado["escopo_leitura"] = escopo
+                    resultado["mensagem_leitura"] = leitura.get("mensagem", "")
                     orientacao = analise.get("orientacao") or {}
                     ia_resultado = analise.get("ia") or {}
                     acao = orientacao.get("acao_recomendada") or {}
@@ -433,12 +1120,10 @@ class GerenciadorSEI:
         self,
         permitir_ia_externa: bool = False,
         pesquisar_fontes_oficiais: bool = False,
-        ler_abas_relacionadas: bool = False,
     ) -> Dict[str, Any]:
         """
-        Lê o processo aberto na janela Selenium e seus documentos acessíveis.
-        Processos vinculados podem ser abertos temporariamente em abas próprias;
-        nenhuma ação de edição, assinatura ou tramitação é executada.
+        Lê o processo aberto e seus vínculos confirmados, navegando na mesma aba.
+        Nenhuma ação de edição, assinatura ou tramitação é executada.
         """
         if not self.esta_conectado():
             return {"sucesso": False, "mensagem": "O navegador Chrome não está aberto. Clique em 'Conectar ao SEI' primeiro."}
@@ -455,30 +1140,8 @@ class GerenciadorSEI:
                     "mensagem": "Nenhum processo foi identificado na tela atual. Abra um processo no SEI e tente novamente.",
                 }
 
-            janela_origem = driver.current_window_handle
-            abas_sei_iniciais = []
+            url_origem = driver.current_url
             falhas_leitura = []
-            if ler_abas_relacionadas:
-                for handle in list(driver.window_handles):
-                    if handle == janela_origem:
-                        continue
-                    try:
-                        driver.switch_to.window(handle)
-                        url_aba = driver.current_url or ""
-                        if (urlparse(url_aba).hostname or "").lower() != "sei.rn.gov.br":
-                            continue
-                        titulo_aba = driver.title or ""
-                        abas_sei_iniciais.append({
-                            "handle": handle,
-                            "url": url_aba,
-                            "numero": extrair_numero_processo(f"{titulo_aba} {url_aba}") or "",
-                            "id_procedimento": _id_procedimento_url(url_aba),
-                        })
-                    except WebDriverException as erro:
-                        falhas_leitura.append(
-                            f"Não foi possível verificar uma aba aberta: {erro}"
-                        )
-                driver.switch_to.window(janela_origem)
 
             id_procedimento_raiz = self._extrair_id_procedimento()
             fila = [{
@@ -493,8 +1156,6 @@ class GerenciadorSEI:
             processos_identificados = []
             processos_lidos = set()
             processos_nao_abertos = []
-            abas_adicionais_lidas = []
-            abas_adicionais_lidas_handles = set()
             primeiro_pdf = None
 
             while fila:
@@ -508,65 +1169,37 @@ class GerenciadorSEI:
                 if item.get("id_procedimento"):
                     visitados.add(item["id_procedimento"])
 
-                janela_processo = janela_origem
-                abriu_aba = False
-                usou_aba_existente = False
-                if item.get("window_handle"):
+                processo_relacionado = (
+                    item.get("id_procedimento")
+                    and item.get("id_procedimento") != id_procedimento_raiz
+                )
+                if processo_relacionado:
                     try:
-                        if item["window_handle"] not in driver.window_handles:
-                            raise WebDriverException("A aba relacionada foi fechada.")
-                        driver.switch_to.window(item["window_handle"])
-                        if (urlparse(driver.current_url or "").hostname or "").lower() != "sei.rn.gov.br":
-                            raise WebDriverException("A aba não pertence ao domínio oficial do SEI-RN.")
-                        janela_processo = item["window_handle"]
-                        usou_aba_existente = True
+                        url_processo = (
+                            f"{URL_SEI}controlador.php?acao=procedimento_trabalhar"
+                            f"&id_procedimento={item['id_procedimento']}"
+                        )
+                        driver.get(url_processo)
                         WebDriverWait(driver, 15).until(
                             EC.presence_of_element_located((By.TAG_NAME, "body"))
                         )
                     except WebDriverException as erro:
                         falhas_leitura.append(
-                            f"Processo relacionado {numero_item or item.get('id_procedimento')}: "
-                            f"não foi possível usar a aba aberta ({erro})"
-                        )
-                        driver.switch_to.window(janela_origem)
-                        continue
-                elif item.get("id_procedimento") and item.get("id_procedimento") != id_procedimento_raiz:
-                    try:
-                        handles_antes = set(driver.window_handles)
-                        url_link = item.get("url") or ""
-                        url_processo = (
-                            urljoin(URL_SEI, url_link)
-                            if url_link.startswith("/")
-                            else url_link
-                        )
-                        if not url_processo.startswith("http") or "controlador.php" not in url_processo:
-                            url_processo = (
-                            f"{URL_SEI}controlador.php?acao=procedimento_trabalhar"
-                            f"&id_procedimento={item['id_procedimento']}"
-                            )
-                        driver.execute_script("window.open(arguments[0], '_blank');", url_processo)
-                        WebDriverWait(driver, 10).until(
-                            lambda navegador: len(navegador.window_handles) > len(handles_antes)
-                        )
-                        janela_processo = next(
-                            handle for handle in driver.window_handles
-                            if handle not in handles_antes
-                        )
-                        driver.switch_to.window(janela_processo)
-                        abriu_aba = True
-                        WebDriverWait(driver, 15).until(
-                            EC.presence_of_element_located((By.TAG_NAME, "body"))
-                        )
-                    except Exception as erro:
-                        falhas_leitura.append(
-                            f"Processo relacionado {numero_item or item['id_procedimento']}: não foi possível abrir ({erro})"
+                            f"Processo relacionado {numero_item or item['id_procedimento']}: "
+                            f"não foi possível abrir na sessão atual ({erro})"
                         )
                         processos_nao_abertos.append(
                             f"{numero_item or item['id_procedimento']} (não acessível na sessão atual)"
                         )
-                        if abriu_aba:
-                            driver.close()
-                        driver.switch_to.window(janela_origem)
+                        try:
+                            driver.get(url_origem)
+                            WebDriverWait(driver, 15).until(
+                                EC.presence_of_element_located((By.TAG_NAME, "body"))
+                            )
+                        except WebDriverException as erro_retorno:
+                            falhas_leitura.append(
+                                f"Não foi possível retornar ao processo original: {erro_retorno}"
+                            )
                         continue
 
                 try:
@@ -578,6 +1211,9 @@ class GerenciadorSEI:
                     texto_docs, lidos, falhas = self._ler_todos_documentos_arvore(dados_arvore)
                     for documento in lidos:
                         documento["processo"] = numero_lido
+                        documento["id_procedimento"] = (
+                            item.get("id_procedimento") or id_procedimento_raiz
+                        )
                     documentos_lidos.extend(lidos)
                     falhas_leitura.extend(
                         f"Processo {numero_lido}: {falha}" for falha in falhas
@@ -605,25 +1241,10 @@ class GerenciadorSEI:
                             and id_rel not in visitados
                             and numero_rel not in processos_lidos
                         ):
-                            aba_existente = next(
-                                (
-                                    aba for aba in abas_sei_iniciais
-                                    if aba["handle"] not in abas_adicionais_lidas_handles
-                                    and _aba_corresponde_processo(aba, numero_rel or "", id_rel or "")
-                                ),
-                                None,
-                            )
-                            href = relacionado.get("url") or (
-                                f"{URL_SEI}controlador.php?acao=procedimento_trabalhar"
-                                f"&id_procedimento={id_rel}"
-                            )
                             item_fila = {
                                 "numero": numero_rel or id_rel,
                                 "id_procedimento": id_rel,
-                                "url": href,
                             }
-                            if aba_existente:
-                                item_fila["window_handle"] = aba_existente["handle"]
                             fila.append(item_fila)
                         elif numero_rel and not id_rel and numero_rel != numero_lido:
                             processos_nao_abertos.append(
@@ -652,14 +1273,17 @@ class GerenciadorSEI:
                                 textos.append(
                                     f"PROCESSO SEI: {numero_lido} — texto extraído do PDF\n{texto_pdf}"
                                 )
-                    if usou_aba_existente:
-                        abas_adicionais_lidas.append(numero_lido)
-                        abas_adicionais_lidas_handles.add(janela_processo)
                 finally:
-                    if abriu_aba:
-                        driver.close()
-                    if abriu_aba or usou_aba_existente:
-                        driver.switch_to.window(janela_origem)
+                    if processo_relacionado:
+                        try:
+                            driver.get(url_origem)
+                            WebDriverWait(driver, 15).until(
+                                EC.presence_of_element_located((By.TAG_NAME, "body"))
+                            )
+                        except WebDriverException as erro:
+                            falhas_leitura.append(
+                                f"Não foi possível retornar ao processo original: {erro}"
+                            )
 
             texto_completo = "\n\n".join(texto for texto in textos if texto.strip())
             if len(texto_completo.strip()) < 40:
@@ -678,15 +1302,41 @@ class GerenciadorSEI:
                 processo for processo in processos_lidos
                 if processo != processo_raiz_normalizado
             )
-            documentos_unicos = {
-                (doc.get("id_documento"), doc.get("nome"), doc.get("processo"))
-                for doc in documentos_lidos
-            }
+            documentos_unicos = []
+            documentos_vistos = set()
+            for doc in documentos_lidos:
+                identificador_doc = (
+                    doc.get("id_documento"),
+                    doc.get("nome"),
+                    doc.get("processo"),
+                )
+                if identificador_doc not in documentos_vistos:
+                    documentos_vistos.add(identificador_doc)
+                    documentos_unicos.append(doc)
+                texto_documento = str(doc.get("texto") or "").strip()
+                if not texto_documento:
+                    continue
+                salvar_documento_sei_cache(
+                    id_procedimento=str(doc.get("id_procedimento") or id_procedimento_raiz or ""),
+                    numero_processo=str(doc.get("processo") or num_proc or "").strip(),
+                    id_documento=str(doc.get("id_documento") or ""),
+                    nome_documento=str(doc.get("nome") or "Documento SEI"),
+                    texto=texto_documento,
+                )
             documentos_sei = [
-                {"id_documento": doc_id, "nome": titulo, "processo": processo}
-                for doc_id, titulo, processo in documentos_unicos
-                if doc_id or titulo
+                {
+                    "id_documento": doc.get("id_documento") or "",
+                    "nome": doc.get("nome") or "",
+                    "processo": doc.get("processo") or "",
+                }
+                for doc in documentos_unicos
+                if doc.get("id_documento") or doc.get("nome")
             ]
+            documentos_modelo = _selecionar_documentos_modelo(
+                documentos_lidos,
+                sorted(set(processos_lidos)),
+                contexto_atual=extrair_dados_locais(texto_completo, num_proc),
+            )
             if not total_documentos_identificados:
                 falhas_leitura.append("Nenhum documento foi identificado na árvore deste processo.")
             escopo = {
@@ -698,11 +1348,11 @@ class GerenciadorSEI:
                 "documentos_lidos": len([d for d in documentos_lidos if d.get("texto")]),
                 "falhas_leitura": falhas_leitura,
                 "processos_nao_abertos": sorted(set(processos_nao_abertos)),
-                "abas_adicionais_lidas": sorted(set(abas_adicionais_lidas)),
-                "abas_sei_verificadas": len(abas_sei_iniciais),
+                "documentos_modelo_local": len(documentos_modelo),
                 "observacao": (
-                    "A leitura cobre documentos acessíveis na sessão atual. Abas adicionais "
-                    "só foram lidas quando o processo estava vinculado na árvore do SEI. "
+                    "Os processos vinculados foram lidos sequencialmente na mesma aba "
+                    "quando acessíveis pela sessão atual. Modelos históricos são referências "
+                    "locais de documentos de tipo semelhante, não evidência do processo atual. "
                     "Confira a árvore e os itens não acessados antes de usar a minuta."
                 ),
             }
@@ -717,6 +1367,7 @@ class GerenciadorSEI:
                 permitir_ia_externa=permitir_ia_externa,
                 pesquisar_fontes_oficiais=pesquisar_fontes_oficiais,
                 processos_relacionados_confirmados=relacionados_confirmados,
+                documentos_modelo=documentos_modelo,
             )
             self.ultimo_processo_lido = res_analise
 
@@ -740,44 +1391,53 @@ class GerenciadorSEI:
 
     def varrer_processos_atribuidos(
         self,
-        limite: int = 15,
+        limite: Optional[int] = None,
         permitir_ia_externa: bool = False,
         pesquisar_fontes_oficiais: bool = False,
-    ) -> List[Dict[str, Any]]:
-        """Varre os processos da caixa 'atribuídos a mim'."""
+    ) -> Dict[str, Any]:
+        """Varre processos atribuídos e informa resultados parciais e falhas."""
         if not self.esta_conectado():
-            return []
+            return {
+                "sucesso": False,
+                "mensagem": "Conecte-se ao SEI pelo Chrome controlado pelo robô.",
+                "processos": [],
+                "erros": [],
+            }
 
         driver = self.driver
+        url_origem = driver.current_url or ""
         resultados = []
+        erros = []
+        links = []
+        links_para_ler = []
 
         try:
             self._sair_iframes()
-            # Navega para o controle de processos
             driver.get(f"{URL_SEI}controlador.php?acao=procedimento_controlar")
             time.sleep(2)
             self._fechar_overlays()
 
-            # Clica em 'atribuídos a mim' se existir
             try:
                 link = WebDriverWait(driver, 6).until(
                     EC.element_to_be_clickable((By.XPATH, "//a[contains(.,'atribuídos a mim') or contains(.,'Atribuídos a mim')]"))
                 )
                 self._clicar_seguro(link, "atribuídos a mim")
                 time.sleep(2)
-            except Exception:
-                pass
+            except TimeoutException:
+                texto_tela = driver.find_element(By.TAG_NAME, "body").text or ""
+                if "atribuídos a mim" not in texto_tela.casefold():
+                    erros.append(
+                        "A opção 'Atribuídos a mim' não foi localizada na página do SEI."
+                    )
 
-            # Coleta links de processos
-            links = []
             for padrao in ["acao=procedimento_trabalhar", "acao=procedimento_abrir", "id_procedimento"]:
                 for el in driver.find_elements(By.XPATH, f"//a[contains(@href, '{padrao}')]"):
                     href = el.get_attribute("href")
                     if href and href not in links:
                         links.append(href)
 
-            # Processa cada um até o limite
-            for url in links[:limite]:
+            links_para_ler = links if limite is None else links[:max(0, limite)]
+            for url in links_para_ler:
                 try:
                     driver.get(url)
                     time.sleep(2)
@@ -786,14 +1446,45 @@ class GerenciadorSEI:
                         pesquisar_fontes_oficiais=pesquisar_fontes_oficiais,
                     )
                     if res.get("sucesso"):
-                        resultados.append(res["analise"])
-                except Exception:
-                    continue
+                        analise = res.get("analise")
+                        if isinstance(analise, dict):
+                            analise_com_escopo = dict(analise)
+                            analise_com_escopo["escopo_leitura"] = (
+                                res.get("escopo_leitura") or {}
+                            )
+                            analise_com_escopo["mensagem_leitura"] = (
+                                res.get("mensagem", "")
+                            )
+                            resultados.append(analise_com_escopo)
+                    else:
+                        erros.append(
+                            f"{url}: {res.get('mensagem') or 'leitura incompleta'}"
+                        )
+                except WebDriverException as erro:
+                    erros.append(f"{url}: {erro}")
+        except WebDriverException as erro:
+            erros.append(f"Falha ao acessar a lista de processos atribuídos: {erro}")
+        finally:
+            self._sair_iframes()
+            if url_origem.startswith(URL_SEI) and self.esta_conectado():
+                try:
+                    driver.get(url_origem)
+                except WebDriverException as erro:
+                    erros.append(
+                        f"Não foi possível retornar à página original do SEI: {erro}"
+                    )
 
-        except Exception:
-            pass
-
-        return resultados
+        return {
+            "sucesso": bool(resultados) and not erros,
+            "mensagem": (
+                f"{len(resultados)} processo(s) analisado(s) de "
+                f"{len(links_para_ler)} localizado(s)."
+                if resultados
+                else "Nenhum processo atribuído pôde ser analisado."
+            ),
+            "processos": resultados,
+            "erros": erros,
+        }
 
     # ------------------------------------------------------------------
     # MÉTODOS AUXILIARES DE LEITURA INTERNA
@@ -981,59 +1672,71 @@ class GerenciadorSEI:
         falhas = []
 
         for doc in docs:
-            try:
-                self._sair_iframes()
-                driver.switch_to.frame("ifrArvore")
-                candidatos = driver.find_elements(By.XPATH, "//a")
-                el_documento = None
-                for candidato in candidatos:
-                    href = candidato.get_attribute("href") or ""
-                    onclick = candidato.get_attribute("onclick") or ""
-                    anchor_id = candidato.get_attribute("id") or ""
-                    assinatura = doc.get("assinatura") or ""
-                    texto = candidato.text.strip()
-                    atributos = " ".join((href, onclick, anchor_id))
-                    if (
-                        (doc.get("id_documento") and doc["id_documento"] in atributos)
-                        or (assinatura and assinatura in atributos)
-                        or (not doc.get("id_documento") and texto == doc["nome"])
-                    ):
-                        el_documento = candidato
-                        break
-                if not el_documento or not self._clicar_seguro(el_documento, doc["nome"]):
-                    falhas.append(f"{doc['nome']} (não foi possível abrir o item da árvore)")
-                    self._sair_iframes()
-                    continue
-                self._sair_iframes()
+            texto = ""
+            ultima_falha = "o item não abriu ou não apresentou texto"
+            for tentativa in range(2):
                 try:
-                    texto = WebDriverWait(
-                        driver,
-                        15,
-                        poll_frequency=0.25,
-                    ).until(
-                        lambda _: self._extrair_texto_visualizador() or False
-                    )
-                except TimeoutException:
-                    texto = ""
-                documentos_lidos.append({
-                    "id_documento": doc.get("id_documento") or "",
-                    "nome": doc["nome"],
-                    "texto": texto,
-                })
-                if texto:
-                    textos.append(
-                        f"--- DOCUMENTO: {doc['nome']}"
-                        f"{' (Doc. SEI nº ' + doc['id_documento'] + ')' if doc.get('id_documento') else ''} ---\n"
-                        f"{texto}"
-                    )
-                else:
-                    falhas.append(
-                        f"{doc['nome']} (documento aberto, mas texto não extraído em até 15 segundos)"
-                    )
-            except Exception as erro:
-                self._sair_iframes()
-                falhas.append(f"{doc.get('nome') or 'Documento sem título'} ({erro})")
-                continue
+                    self._sair_iframes()
+                    driver.switch_to.frame("ifrArvore")
+                    candidatos = driver.find_elements(By.XPATH, "//a")
+                    el_documento = None
+                    for candidato in candidatos:
+                        href = candidato.get_attribute("href") or ""
+                        onclick = candidato.get_attribute("onclick") or ""
+                        anchor_id = candidato.get_attribute("id") or ""
+                        assinatura = doc.get("assinatura") or ""
+                        texto_candidato = candidato.text.strip()
+                        atributos = " ".join((href, onclick, anchor_id))
+                        if (
+                            (doc.get("id_documento") and doc["id_documento"] in atributos)
+                            or (assinatura and assinatura in atributos)
+                            or (
+                                not doc.get("id_documento")
+                                and texto_candidato == doc["nome"]
+                            )
+                        ):
+                            el_documento = candidato
+                            break
+                    if not el_documento:
+                        ultima_falha = "item não localizado novamente na árvore"
+                    elif not self._clicar_seguro(el_documento, doc["nome"]):
+                        ultima_falha = "clique no item da árvore não foi aceito"
+                    else:
+                        self._sair_iframes()
+                        try:
+                            texto = WebDriverWait(
+                                driver,
+                                30,
+                                poll_frequency=0.5,
+                            ).until(
+                                lambda _: self._extrair_texto_visualizador() or False
+                            )
+                        except TimeoutException:
+                            ultima_falha = "visualizador sem texto após 30 segundos"
+                    if texto:
+                        break
+                except WebDriverException as erro:
+                    ultima_falha = str(erro)
+                    self._sair_iframes()
+                if tentativa == 0:
+                    time.sleep(0.5)
+
+            documentos_lidos.append({
+                "id_documento": doc.get("id_documento") or "",
+                "nome": doc["nome"],
+                "texto": texto,
+            })
+            if texto:
+                textos.append(
+                    f"--- DOCUMENTO: {doc['nome']}"
+                    f"{' (Doc. SEI nº ' + doc['id_documento'] + ')' if doc.get('id_documento') else ''} ---\n"
+                    f"{texto}"
+                )
+            else:
+                falhas.append(
+                    f"{doc.get('nome') or 'Documento sem título'} "
+                    f"(leitura não concluída após duas tentativas: {ultima_falha})"
+                )
 
         self._sair_iframes()
         if dados_arvore.get("erro"):
@@ -1158,7 +1861,12 @@ if __name__ == "__main__":
                 print(f"⚠️ {res.get('mensagem')}")
         elif op == "2":
             res_lista = robo.varrer_processos_atribuidos()
-            print(f"✅ {len(res_lista)} processos analisados.")
+            print(
+                f"✅ {len(res_lista.get('processos') or [])} processos analisados. "
+                f"{res_lista.get('mensagem', '')}"
+            )
+            for erro in res_lista.get("erros") or []:
+                print(f"⚠️ {erro}")
         elif op == "S":
             robo.fechar_navegador()
             break

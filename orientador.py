@@ -6,8 +6,14 @@ import re
 import unicodedata
 from collections import Counter
 from typing import Dict, List, Any, Optional
-from banco import listar_casos_sucesso
+from banco import (
+    listar_casos_sucesso,
+    listar_processos,
+    obter_documentos_sei_cache,
+    listar_tramitacoes,
+)
 from workflow_engine import proxima_unidade_sugerida, determinar_fluxo
+from utils import extrair_unidades_administrativas
 from modelos_sei import CATALOGO_MODELOS, gerar_minuta_customizada
 
 
@@ -200,15 +206,33 @@ def _minuta_encaminhamento_etapa(
     ids_documentos = set()
     if isinstance(documentos, list):
         for documento in documentos:
-            if not isinstance(documento, dict) or not documento.get("id_documento"):
+            if not isinstance(documento, dict):
                 continue
-            identificador = str(documento["id_documento"])
+            identificador_original = (
+                documento.get("id_documento") or documento.get("id")
+            )
+            if not identificador_original:
+                continue
+            identificador = str(identificador_original)
             ids_documentos.add(identificador)
-            titulo = documento.get("nome") or "Documento sem título"
-            processo_documento = documento.get("processo")
+            titulo = (
+                documento.get("nome")
+                or documento.get("nome_documento")
+                or documento.get("titulo")
+                or "Documento sem título"
+            )
+            processo_documento = (
+                documento.get("processo")
+                or documento.get("numero_processo")
+            )
+            processo_documento_digitos = re.sub(r"\D", "", str(processo_documento or ""))
+            numero_digitos = re.sub(r"\D", "", str(numero))
             processo_ref = (
                 f" (processo {processo_documento})"
-                if processo_documento and processo_documento != numero
+                if processo_documento
+                and processo_documento_digitos
+                and numero_digitos
+                and processo_documento_digitos != numero_digitos
                 else ""
             )
             referencias.append(
@@ -231,12 +255,15 @@ def _minuta_encaminhamento_etapa(
     relacionados = _lista_texto(dados_processo.get("processos_relacionados"))
     relacionados_texto = ", ".join(relacionados) or "Nenhum confirmado na leitura automática."
     destino = etapa["destino"]
+    referencia_historica = etapa.get("referencia") or (
+        "Nenhum precedente histórico comparável foi confirmado."
+    )
     return (
         "RASCUNHO PARA REVISÃO — confirme os dados, a competência e o destinatário no SEI "
         "antes de assinar ou tramitar.\n\n"
         "DESPACHO DE ENCAMINHAMENTO\n"
         f"Processo SEI nº: {numero}\n"
-        f"Unidade/perfil funcional sugerido: {destino}\n"
+        f"Unidade/setor de destino sugerido no SEI (confirmar competência): {destino}\n"
         "Responsável nominal: não identificado automaticamente; selecionar no cadastro vigente do SEI.\n"
         f"Assunto: {objeto}\n"
         f"Contrato(s): {contratos_texto}\n"
@@ -244,11 +271,14 @@ def _minuta_encaminhamento_etapa(
         f"Processos relacionados confirmados: {relacionados_texto}\n"
         "Documentos/IDs localizados (conferir pertinência):\n"
         f"{referencias_texto}\n\n"
-        "À unidade destinatária,\n\n"
+        f"À unidade destinatária — {destino},\n\n"
         f"Encaminham-se os autos para análise de {objeto} e para a seguinte providência:\n"
         f"{etapa['pedido']}\n\n"
         "Após manifestação, indicar as providências subsequentes e devolver os autos à unidade "
         "de origem, se cabível.\n\n"
+        f"Referência da sequência: {referencia_historica}\n"
+        "Usar o precedente somente como referência de fluxo e forma; não transportar fatos, "
+        "valores, IDs, agentes ou conclusões de outro processo.\n\n"
         "[Local e data]\n"
         "[Nome, cargo/função e matrícula do responsável pela elaboração]"
     )
@@ -366,6 +396,77 @@ def montar_fluxo_com_precedentes(
         else:
             fluxos_provisorios.append(candidato)
 
+    if not candidatos:
+        processos_locais = listar_processos(limite=1000)
+        processos_avaliados_locais = set(processos_avaliados)
+        for processo in processos_locais:
+            numero_caso = str(processo.get("numero") or "").strip()
+            if not numero_caso or numero_caso in processos_avaliados_locais:
+                continue
+            if _normalizar_texto_historico(processo.get("tipo_processo")).replace(" ", "") != tipo_atual:
+                continue
+            if _orgao_historico(processo.get("orgao")) != orgao_atual:
+                continue
+
+            objeto_historico = processo.get("tema") or processo.get("resumo") or ""
+            similaridade = _similaridade_objeto(objeto, objeto_historico)
+            if similaridade is None or similaridade < 0.2:
+                continue
+
+            documentos = obter_documentos_sei_cache(numero_processo=numero_caso, limite=50)
+            nomes_documentos = [
+                str(documento.get("nome_documento") or "").strip()
+                for documento in documentos
+                if str(documento.get("nome_documento") or "").strip()
+            ]
+            unidades_reais = []
+            marcadores_despacho = ("despacho", "encaminh", "tramita", "à unidade", "ao setor", "remessa")
+            for documento in documentos:
+                nome_documento = str(documento.get("nome_documento") or "").lower()
+                texto_documento = str(documento.get("texto") or "")
+                if not texto_documento:
+                    continue
+                if not any(marcador in nome_documento for marcador in ("despacho", "informação", "informacao")):
+                    if not any(marcador in texto_documento.lower() for marcador in marcadores_despacho):
+                        continue
+                frases = re.split(r"[.!;\n]", texto_documento, flags=re.IGNORECASE)
+                for frase in frases:
+                    frase_lower = frase.casefold()
+                    if not any(marcador in frase_lower for marcador in (
+                        "encaminh", "tramita", "à unidade", "ao setor", "remet", "submeter",
+                    )):
+                        continue
+                    unidades_frase = extrair_unidades_administrativas(frase)
+                    for unidade in unidades_frase:
+                        if unidade not in unidades_reais:
+                            unidades_reais.append(unidade)
+
+            tramitacoes = listar_tramitacoes(numero_caso)
+            for tramitacao in tramitacoes:
+                unidade_real = str(tramitacao.get("unidade") or "").strip()
+                if unidade_real and unidade_real not in unidades_reais:
+                    unidades_reais.append(unidade_real)
+            etapas = unidades_reais[:8] or nomes_documentos[:8] or [
+                "Documento real do SEI não identificado",
+            ]
+            candidatos.append({
+                "numero_processo": numero_caso,
+                "objeto": objeto_historico or "Objeto não informado",
+                "tipo_processo": processo.get("tipo_processo") or tipo,
+                "regime_legal": processo.get("regime_legal") or "Não informado",
+                "data_conclusao": "",
+                "data_registro": processo.get("data_coleta") or "",
+                "fluxo_tramitacao": " -> ".join(etapas),
+                "etapas": etapas,
+                "documentos_utilizados": "; ".join(dict.fromkeys(nomes_documentos)),
+                "unidades_tramitacao": unidades_reais,
+                "similaridade": round(similaridade * 100),
+                "_pontuacao": 60 + round(similaridade * 10),
+                "situacao": "Processo real já lido no SEI — referência documental",
+                "unidade_participante": UNIDADE_REFERENCIA,
+                "sucesso_confirmado": False,
+            })
+
     ordenar_casos = lambda caso: (
         caso["_pontuacao"],
         caso["data_conclusao"] or caso["data_registro"],
@@ -470,9 +571,18 @@ def montar_fluxo_com_precedentes(
             ),
         })
 
+    unidades_sugeridas = []
+    for caso in casos_exibidos:
+        unidades_sugeridas.extend(caso.get("unidades_tramitacao") or [])
+    unidade_destino_sugerida = next((
+        unidade for unidade in dict.fromkeys(unidades_sugeridas)
+        if unidade
+    ), "")
+
     return {
         "fonte": fonte,
         "decisao_historico": decisao_historico,
+        "unidade_destino_sugerida": unidade_destino_sugerida,
         "etapas": etapas_orientadas,
         "precedentes": [
             {
@@ -565,12 +675,46 @@ def diagnosticar_e_orientar(dados_processo: Dict[str, Any]) -> Dict[str, Any]:
     )
 
     # Identifica a opção recomendada
-    opcao_recomendada = next((o for o in opcoes if o.get("recomendada")), opcoes[0])
+    opcao_recomendada = dict(next((o for o in opcoes if o.get("recomendada")), opcoes[0]))
+    unidade_destino_real = str(fluxo_historico.get("unidade_destino_sugerida") or "").strip()
+    if unidade_destino_real:
+        opcao_recomendada["unidade_destino"] = unidade_destino_real
+        opcao_recomendada["descricao"] = (
+            f"Tramitar conforme a sequência registrada em processos reais similares; "
+            f"referência atual: {unidade_destino_real}. Conferir a unidade e a competência no cadastro vigente do SEI-RN."
+        )
 
     # Gera a minuta da opção recomendada
     minuta_info = gerar_minuta_customizada(
         id_modelo=opcao_recomendada["modelo_id"],
         dados_processo=proc,
+        campos_extras={
+            "unidade_destino": opcao_recomendada["unidade_destino"],
+        },
+    )
+    precedentes = fluxo_historico.get("precedentes") or []
+    if precedentes:
+        referencias_minuta = "\n".join(
+            (
+                f"- Processo SEI nº {caso['numero_processo']} "
+                f"({caso.get('similaridade', 0)}% de similaridade; "
+                f"{caso.get('situacao') or 'referência histórica'}): "
+                f"{caso.get('fluxo_tramitacao') or 'fluxo não registrado'}"
+            )
+            for caso in precedentes
+        )
+    else:
+        referencias_minuta = (
+            "- Nenhum processo anterior comparável foi confirmado para fundamentar "
+            "esta sequência. Não apresentar o fluxo cadastrado no aplicativo como "
+            "precedente real."
+        )
+    minuta_info["texto_minuta"] += (
+        "\n\nREFERÊNCIAS HISTÓRICAS PARA ADEQUAÇÃO\n"
+        f"{referencias_minuta}\n"
+        "Os processos acima servem apenas como referência de estrutura e tramitação. "
+        "Não copiar fatos, valores, IDs, nomes, responsáveis ou conclusões; conferir "
+        "cada informação nos autos atuais e no cadastro vigente do SEI."
     )
 
     # Diagnóstico textual sucinto

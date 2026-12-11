@@ -43,11 +43,20 @@ def test_inicializacao_cria_esquema_completo_em_banco_novo(tmp_path, monkeypatch
     colunas_casos = {
         row[1] for row in conn.execute("PRAGMA table_info(casos_sucesso)")
     }
+    colunas_processos = {
+        row[1] for row in conn.execute("PRAGMA table_info(processos)")
+    }
     colunas_indice_sei = {
         row[1] for row in conn.execute("PRAGMA table_info(processos_sei_indexados)")
     }
     conn.close()
     assert "unidade_participante" in colunas_casos
+    assert {
+        "categoria_objeto",
+        "objeto_licitacao",
+        "modalidade_licitacao",
+        "fase_licitacao",
+    }.issubset(colunas_processos)
     assert {
         "status_leitura",
         "data_leitura",
@@ -68,6 +77,83 @@ def test_salvar_processo_completo_preserva_texto_acima_de_60_mil_caracteres(
     banco.salvar_processo_completo(numero=numero, texto=texto)
 
     assert banco.obter_processo(numero)["texto"] == texto
+
+
+def test_salvar_processo_completo_persiste_classificacao_de_licitacao(
+    tmp_path, monkeypatch
+):
+    monkeypatch.setattr(banco, "DB_PATH", tmp_path / "coadi.db")
+    banco.inicializar()
+    numero = "00610023.001234/2024-56"
+
+    banco.salvar_processo_completo(
+        numero=numero,
+        categoria_objeto="COMPRA",
+        objeto_licitacao="Aparelhos de ar condicionado",
+        modalidade_licitacao="PREGÃO ELETRÔNICO",
+        fase_licitacao="EM ANDAMENTO",
+    )
+
+    processo = banco.obter_processo(numero)
+    assert processo["categoria_objeto"] == "COMPRA"
+    assert processo["objeto_licitacao"] == "Aparelhos de ar condicionado"
+    assert processo["modalidade_licitacao"] == "PREGÃO ELETRÔNICO"
+    assert processo["fase_licitacao"] == "EM ANDAMENTO"
+
+
+def test_busca_documentos_referencia_com_numero_sei_sem_ponto(
+    tmp_path, monkeypatch
+):
+    monkeypatch.setattr(banco, "DB_PATH", tmp_path / "coadi.db")
+    banco.inicializar()
+    banco.salvar_documento_sei_cache(
+        id_procedimento="proc-1",
+        numero_processo="00610079.000129/2026-82",
+        id_documento="39531038",
+        nome_documento="DFD",
+        texto="Documento de formalização da demanda.",
+    )
+    banco.salvar_documento_sei_cache(
+        id_procedimento="proc-2",
+        numero_processo="00610079.000130/2026-82",
+        id_documento="39531038",
+        nome_documento="DFD de outro processo",
+        texto="Não deve ser retornado.",
+    )
+
+    documentos = banco.obter_documentos_sei_cache_por_ids(
+        "00610079000129/2026-82",
+        ["39531038"],
+    )
+
+    assert len(documentos) == 1
+    assert documentos[0]["nome_documento"] == "DFD"
+    assert documentos[0]["texto"] == "Documento de formalização da demanda."
+
+
+def test_inicializacao_migra_campos_de_classificacao_em_banco_existente(
+    tmp_path, monkeypatch
+):
+    database = tmp_path / "coadi.db"
+    monkeypatch.setattr(banco, "DB_PATH", database)
+    conn = sqlite3.connect(database)
+    conn.execute(
+        "CREATE TABLE processos (id INTEGER PRIMARY KEY, numero TEXT, orgao TEXT, tipo_processo TEXT)"
+    )
+    conn.commit()
+    conn.close()
+
+    banco.inicializar()
+
+    conn = sqlite3.connect(database)
+    colunas = {row[1] for row in conn.execute("PRAGMA table_info(processos)")}
+    conn.close()
+    assert {
+        "categoria_objeto",
+        "objeto_licitacao",
+        "modalidade_licitacao",
+        "fase_licitacao",
+    }.issubset(colunas)
 
 
 def test_indice_sei_registra_cobertura_e_falhas_da_ultima_leitura(

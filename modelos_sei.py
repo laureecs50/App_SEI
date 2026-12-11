@@ -1,8 +1,38 @@
 # modelos_sei.py
 # Biblioteca de rascunhos documentais para revisão no SEI-RN
 
+import unicodedata
 from typing import Dict, List, Any
-from utils import hoje_br
+from utils import hoje_br, normalizar_processo
+
+
+REFERENCIAS_MODELOS_SEI = {
+    "Dispensa de licitação": {
+        "processo": "00610079.001655/2025-89",
+        "modelos": {
+            "Documento de Formalização da Demanda": "37400200",
+            "Estudo Técnico Preliminar de dispensa": "38434512",
+            "Termo de Referência de dispensa": "38435799",
+            "Justificativa de dispensa": "40232973",
+        },
+        "referencias_adicionais": {
+            "Correções e justificativa indicadas": "40232973",
+            "Correções complementares": "40855528",
+        },
+    },
+    "Pregão eletrônico — sistema de registro de preços": {
+        "processo": "00610079000129/2026-82",
+        "modelos": {
+            "Documento de Formalização da Demanda": "39531038",
+            "Estudo Técnico Preliminar": "39565701",
+            "Termo de Referência": "40055180",
+            "Parecer técnico": "39991361",
+        },
+        "referencias_adicionais": {
+            "Parecer técnico complementar": "45687240",
+        },
+    },
+}
 
 
 TIPOS_DOCUMENTAIS_SEI = (
@@ -928,7 +958,7 @@ def gerar_minuta_customizada(
     is_14133 = "14.133" in regime_str and "8.666" not in regime_str
     is_8666 = "8.666" in regime_str and "14.133" not in regime_str
 
-    # Keep document IDs tied to their title; never assign an ID by its position.
+    # Keep document IDs tied to their title and to the current process.
     documentos_sei = dados_processo.get("documentos_sei") or []
     if not isinstance(documentos_sei, list):
         documentos_sei = []
@@ -937,11 +967,27 @@ def gerar_minuta_customizada(
         ids_lista = [item.strip() for item in ids_lista.split(",") if item.strip()]
     ids_lista = [str(item) for item in ids_lista]
     if documentos_sei:
-        referencias = [
-            f"{doc.get('nome') or 'Documento sem título'} — Doc. SEI nº {doc['id_documento']}"
-            for doc in documentos_sei
-            if doc.get("id_documento")
-        ]
+        referencias = []
+        for doc in documentos_sei:
+            if not isinstance(doc, dict):
+                continue
+            id_documento = doc.get("id_documento") or doc.get("id")
+            if not id_documento:
+                continue
+            processo_documento = str(
+                doc.get("processo") or doc.get("numero_processo") or ""
+            ).strip()
+            origem = ""
+            if (
+                processo_documento
+                and normalizar_processo(processo_documento)
+                != normalizar_processo(str(num_proc))
+            ):
+                origem = f" — Processo SEI nº {processo_documento}"
+            referencias.append(
+                f"{doc.get('nome') or doc.get('nome_documento') or doc.get('titulo') or 'Documento sem título'} — "
+                f"Doc. SEI nº {id_documento}{origem}"
+            )
         ids_str = "\n".join(f"- {item}" for item in referencias) or "[IDs a conferir na árvore do SEI]"
     elif ids_lista:
         ids_str = "\n".join(
@@ -952,10 +998,45 @@ def gerar_minuta_customizada(
         ids_str = "[Nenhum ID de documento foi extraído; conferir a árvore do SEI]"
 
     def id_por_titulo(palavras: List[str], fallback: str) -> str:
+        def normalizar_titulo(titulo: Any) -> str:
+            normalizado = unicodedata.normalize("NFKD", str(titulo or "").casefold())
+            sem_acentos = "".join(
+                caractere
+                for caractere in normalizado
+                if not unicodedata.combining(caractere)
+            )
+            return " ".join(sem_acentos.split())
+
+        correspondencias = []
         for doc in documentos_sei:
-            titulo = str(doc.get("nome") or "").casefold()
-            if doc.get("id_documento") and any(p.casefold() in titulo for p in palavras):
-                return str(doc["id_documento"])
+            if not isinstance(doc, dict):
+                continue
+            processo_documento = str(
+                doc.get("processo") or doc.get("numero_processo") or ""
+            ).strip()
+            if (
+                processo_documento
+                and normalizar_processo(processo_documento)
+                != normalizar_processo(str(num_proc))
+            ):
+                continue
+            titulo = normalizar_titulo(
+                doc.get("nome") or doc.get("nome_documento") or doc.get("titulo")
+            )
+            id_documento = doc.get("id_documento") or doc.get("id")
+            if id_documento and any(
+                normalizar_titulo(palavra) in titulo for palavra in palavras
+            ):
+                correspondencias.append(str(id_documento))
+        ids_unicos = list(dict.fromkeys(correspondencias))
+        if len(ids_unicos) == 1:
+            return ids_unicos[0]
+        if len(ids_unicos) > 1:
+            return (
+                "[MÚLTIPLOS DOCUMENTOS LOCALIZADOS: "
+                + ", ".join(ids_unicos)
+                + " — SELECIONAR O ID CORRETO]"
+            )
         return fallback
 
     # Mapeamento de preenchimento
@@ -1050,6 +1131,11 @@ def gerar_minuta_customizada(
         artigo_sancoes=art_sancoes,
         artigo_recebimento=art_recebimento,
     )
+    if "{unidade_destino}" not in template:
+        texto_preenchido = (
+            f"Unidade destinatária sugerida no SEI: {unidade_destino}\n\n"
+            f"{texto_preenchido}"
+        )
 
     aviso_rascunho = (
         "RASCUNHO PARA REVISÃO — confirme cada fato, referência, ID, competência, "

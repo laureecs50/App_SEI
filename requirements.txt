@@ -34,3 +34,6 @@ python-dateutil>=2.9.0
 
 # Logs
 loguru>=0.7.3
+
+# Testes
+pytest>=8.3.0

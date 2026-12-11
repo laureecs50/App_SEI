@@ -3,6 +3,7 @@
 # Otimizado para SEI-RN (SEAD-RN, SESAP-RN, COADI, SPI, GAEB)
 
 import re
+import unicodedata
 from datetime import datetime
 from typing import List, Optional, Dict, Any
 
@@ -499,6 +500,89 @@ def identificar_tipo_processo(texto: str) -> str:
         return "EMPENHO"
 
     return "GERAL"
+
+
+def _normalizar_classificacao(texto: str) -> str:
+    texto_sem_acentos = unicodedata.normalize("NFKD", str(texto or ""))
+    return "".join(
+        caractere
+        for caractere in texto_sem_acentos
+        if not unicodedata.combining(caractere)
+    ).casefold()
+
+
+def identificar_categoria_objeto(texto: str) -> str:
+    """Classifica a natureza geral do objeto sem confundi-la com a modalidade."""
+    t = _normalizar_classificacao(texto)
+    if re.search(r"\b(obra|obras|construcao|reforma|ampliacao|engenharia)\b", t):
+        return "OBRA"
+    if re.search(r"\b(locacao|aluguel)\b", t):
+        return "LOCAÇÃO"
+    if re.search(r"\b(servico|servicos|terceirizacao|consultoria)\b", t):
+        return "SERVIÇO"
+    if re.search(
+        r"\b(compra|compras|aquisicao|aquisicoes|fornecimento|material|"
+        r"materiais|equipamento|equipamentos|aparelho|aparelhos|produto|produtos)\b",
+        t,
+    ):
+        return "COMPRA"
+    return "NÃO IDENTIFICADA"
+
+
+def identificar_modalidade_licitacao(texto: str) -> str:
+    """Retorna modalidade/forma expressamente mencionada, sem escolher entre conflitos."""
+    t = _normalizar_classificacao(texto)
+    padroes = (
+        ("PREGÃO ELETRÔNICO", r"\bpregao\s+eletronico\b"),
+        ("PREGÃO PRESENCIAL", r"\bpregao\s+presencial\b"),
+        ("PREGÃO", r"\bpregao\b"),
+        ("CONCORRÊNCIA", r"\bconcorrencia\b"),
+        ("CONCURSO", r"\bconcurso\b"),
+        ("LEILÃO", r"\bleilao\b"),
+        ("DIÁLOGO COMPETITIVO", r"\bdialogo\s+competitivo\b"),
+        ("DISPENSA DE LICITAÇÃO", r"\bdispensa\s+(?:de|da)\s+licitacao\b"),
+        ("INEXIGIBILIDADE", r"\binexigibilidade(?:\s+de\s+licitacao)?\b"),
+        ("CREDENCIAMENTO", r"\bcredenciamento\b"),
+    )
+    encontradas = {
+        modalidade
+        for modalidade, padrao in padroes
+        if modalidade != "PREGÃO" and re.search(padrao, t)
+    }
+    if "PREGÃO ELETRÔNICO" in encontradas or "PREGÃO PRESENCIAL" in encontradas:
+        encontradas.discard("PREGÃO")
+    elif re.search(r"\bpregao\b", t):
+        encontradas.add("PREGÃO")
+    if len(encontradas) == 1:
+        return next(iter(encontradas))
+    if encontradas:
+        return "MÚLTIPLAS MENÇÕES — CONFIRMAR"
+    return "NÃO IDENTIFICADA"
+
+
+def identificar_fase_licitacao(texto: str) -> str:
+    """Identifica a fase apenas por marcadores explícitos nos documentos."""
+    t = _normalizar_classificacao(texto)
+    if re.search(r"\b(revogada|revogacao|anulada|anulacao)\b", t):
+        return "REVOGADA / ANULADA"
+    if re.search(r"\b(fracassada|fracasso|deserta)\b", t):
+        return "FRACASSADA / DESERTA"
+    if re.search(r"\b(homologacao|adjudicacao|resultado final)\b", t):
+        return "REALIZADA / CONCLUÍDA"
+    if re.search(
+        r"\b(edital publicado|aviso de licitacao|sessao publica|"
+        r"recebimento de propostas|fase de julgamento|em disputa)\b",
+        t,
+    ):
+        return "EM ANDAMENTO"
+    if re.search(
+        r"\b(planejamento da contratacao|contratacao planejada|"
+        r"licitacao planejada|prevista a contratacao|solicitacao de abertura "
+        r"de procedimento)\b",
+        t,
+    ):
+        return "PLANEJAMENTO"
+    return "NÃO IDENTIFICADA"
 
 
 # =====================================================

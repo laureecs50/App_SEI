@@ -94,7 +94,6 @@ exit /b 1
 
 :abrir_navegadores
 echo [OK] Painel disponivel em http://localhost:%APP_PORT%
-echo [INFO] Abrindo o painel e o SEI-RN...
+echo [INFO] Abrindo somente o painel. Conecte ao SEI pela area "Analise de processo".
 start "" "http://localhost:%APP_PORT%"
-start "" "https://sei.rn.gov.br/sei/"
 exit /b 0

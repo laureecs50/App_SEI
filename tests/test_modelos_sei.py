@@ -1,4 +1,5 @@
 from modelos_sei import (
+    gerar_minuta_customizada,
     TIPOS_DOCUMENTAIS_SEI,
     gerar_rascunho_tipo_documento_sei,
 )
@@ -35,3 +36,38 @@ def test_rascunho_sem_dados_nao_inventa_referencias_ou_processo():
 
     assert "Processo SEI nº: [NÚMERO DO PROCESSO SEI]" in texto
     assert "[Localizar título e ID do documento na árvore do SEI]" in texto
+
+
+def test_minuta_preenche_ids_do_processo_atual_e_setor_sugerido():
+    texto = gerar_minuta_customizada(
+        "despacho_atesto_medicao",
+        {
+            "numero": "00610023.001234/2024-56",
+            "documentos_sei": [
+                {
+                    "id_documento": "1234567",
+                    "nome_documento": "Nota Fiscal Eletrônica",
+                    "numero_processo": "00610023.001234/2024-56",
+                },
+                {
+                    "id_documento": "7654321",
+                    "nome_documento": "Boletim de Medição",
+                    "numero_processo": "00610023.001234/2024-56",
+                },
+                {
+                    "id_documento": "8888888",
+                    "nome_documento": "Nota Fiscal",
+                    "numero_processo": "00610023.001235/2024-56",
+                },
+            ],
+        },
+        campos_extras={
+            "unidade_destino": "SESAP-RN — Unidade técnica a confirmar no SEI",
+        },
+    )["texto_minuta"]
+
+    assert "nota fiscal: SEI nº 1234567" in texto
+    assert "SEI nº 7654321" in texto
+    assert "nota fiscal: SEI nº 8888888" not in texto
+    assert "SEI nº 8888888 — Processo SEI nº 00610023.001235/2024-56" in texto
+    assert "SESAP-RN — Unidade técnica a confirmar no SEI" in texto

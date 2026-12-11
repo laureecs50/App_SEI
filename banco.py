@@ -52,6 +52,10 @@ def inicializar():
         resumo TEXT,
         tema TEXT,
         tipo_processo TEXT,
+        categoria_objeto TEXT,
+        objeto_licitacao TEXT,
+        modalidade_licitacao TEXT,
+        fase_licitacao TEXT,
         urgencia TEXT DEFAULT 'BAIXA',
         status TEXT DEFAULT 'RECEBIDO',
         caminho_pdf TEXT,
@@ -98,6 +102,21 @@ def inicializar():
         tipo TEXT,
         data TEXT,
         concluida INTEGER DEFAULT 0
+    )
+    """)
+
+    cur.execute("""
+    CREATE TABLE IF NOT EXISTS documentos_sei_cache (
+        id INTEGER PRIMARY KEY AUTOINCREMENT,
+        id_procedimento TEXT DEFAULT '',
+        numero_processo TEXT DEFAULT '',
+        id_documento TEXT DEFAULT '',
+        nome_documento TEXT DEFAULT '',
+        tipo_documental TEXT DEFAULT '',
+        texto TEXT DEFAULT '',
+        hash_texto TEXT DEFAULT '',
+        data_coleta TEXT,
+        UNIQUE(id_procedimento, id_documento, nome_documento)
     )
     """)
 
@@ -262,7 +281,12 @@ def inicializar():
 
     # Migração defensiva para colunas adicionadas se a tabela já existia
     tabelas_colunas = {
-        "processos": ["tipo_processo", "texto", "orgao", "regime_legal", "ids_documentos", "contratos", "empenhos", "notas_fiscais", "valores", "hash_pdf"],
+        "processos": [
+            "tipo_processo", "texto", "orgao", "regime_legal",
+            "ids_documentos", "contratos", "empenhos", "notas_fiscais",
+            "valores", "hash_pdf", "categoria_objeto", "objeto_licitacao",
+            "modalidade_licitacao", "fase_licitacao",
+        ],
         "analises": ["orgao", "regime_legal", "tipo_processo", "tipo_documento_sei", "modelo_minuta_id"],
         "medicoes": ["contrato", "cnpj", "ordem_bancaria", "status_pagamento", "notificar_empenho", "notificar_nf", "processo_origem", "documentos_sei"],
         "pagamentos": ["contrato", "numero_medicao"],
@@ -482,6 +506,125 @@ def obter_processo(numero: str) -> Optional[Dict[str, Any]]:
     return dict(dado) if dado else None
 
 
+def obter_processos_sei_indexados_por_numero(numero_processo: str) -> List[Dict[str, Any]]:
+    """Localiza IDs internos já conhecidos pelo número SEI."""
+    numero_normalizado = str(numero_processo or "").strip()
+    if not numero_normalizado:
+        return []
+    conn = conectar()
+    cur = conn.cursor()
+    cur.execute(
+        """SELECT * FROM processos_sei_indexados
+           WHERE REPLACE(REPLACE(REPLACE(numero_processo, '.', ''), '/', ''), '-', '') = ?
+           ORDER BY data_leitura DESC, data_indexacao DESC LIMIT 20""",
+        (re.sub(r"[^0-9]", "", numero_normalizado),),
+    )
+    dados = [dict(row) for row in cur.fetchall()]
+    conn.close()
+    return dados
+
+
+def salvar_documento_sei_cache(
+    id_procedimento: str,
+    numero_processo: str,
+    id_documento: str,
+    nome_documento: str,
+    texto: str,
+    tipo_documental: str = "",
+) -> None:
+    """Salva ou atualiza texto de um documento real do SEI para reutilização como modelo."""
+    texto_limpo = str(texto or "").strip()
+    if not texto_limpo:
+        return
+    import hashlib
+    hash_texto = hashlib.sha256(texto_limpo.encode("utf-8")).hexdigest()
+    conn = conectar()
+    conn.execute(
+        """INSERT INTO documentos_sei_cache (
+            id_procedimento, numero_processo, id_documento, nome_documento,
+            tipo_documental, texto, hash_texto, data_coleta
+        ) VALUES (?, ?, ?, ?, ?, ?, ?, ?)
+        ON CONFLICT(id_procedimento, id_documento, nome_documento) DO UPDATE SET
+            numero_processo = excluded.numero_processo,
+            tipo_documental = CASE WHEN excluded.tipo_documental <> '' THEN excluded.tipo_documental ELSE documentos_sei_cache.tipo_documental END,
+            texto = excluded.texto,
+            hash_texto = excluded.hash_texto,
+            data_coleta = excluded.data_coleta""",
+        (
+            str(id_procedimento or ""), str(numero_processo or ""),
+            str(id_documento or ""), str(nome_documento or "").strip(),
+            str(tipo_documental or "").strip(), texto_limpo, hash_texto, agora(),
+        ),
+    )
+    conn.commit()
+    conn.close()
+
+
+def obter_documentos_sei_cache(
+    numero_processo: str = "",
+    termo: str = "",
+    limite: int = 200,
+) -> List[Dict[str, Any]]:
+    """Busca documentos reais já lidos no SEI para usar como referência documental."""
+    conn = conectar()
+    cur = conn.cursor()
+    numero = str(numero_processo or "").strip()
+    texto = str(termo or "").strip()
+    if numero:
+        cur.execute(
+            """SELECT * FROM documentos_sei_cache
+               WHERE numero_processo = ? ORDER BY data_coleta DESC LIMIT ?""",
+            (numero, max(1, limite)),
+        )
+    elif texto:
+        like = f"%{texto}%"
+        cur.execute(
+            """SELECT * FROM documentos_sei_cache
+               WHERE nome_documento LIKE ? OR tipo_documental LIKE ? OR texto LIKE ?
+               ORDER BY data_coleta DESC LIMIT ?""",
+            (like, like, like, max(1, limite)),
+        )
+    else:
+        cur.execute(
+            """SELECT * FROM documentos_sei_cache
+               ORDER BY data_coleta DESC LIMIT ?""",
+            (max(1, limite),),
+        )
+    dados = [dict(row) for row in cur.fetchall()]
+    conn.close()
+    return dados
+
+
+def obter_documentos_sei_cache_por_ids(
+    numero_processo: str,
+    ids_documentos: List[str],
+) -> List[Dict[str, Any]]:
+    """Busca IDs documentais exatos, limitados ao processo de referência informado."""
+    numero = str(numero_processo or "").strip()
+    numero_normalizado = "".join(caractere for caractere in numero if caractere.isdigit())
+    ids = list(dict.fromkeys(
+        str(id_documento or "").strip()
+        for id_documento in ids_documentos
+        if str(id_documento or "").strip()
+    ))
+    if not numero_normalizado or not ids:
+        return []
+
+    placeholders = ", ".join("?" for _ in ids)
+    conn = conectar()
+    cur = conn.cursor()
+    cur.execute(
+        f"""SELECT * FROM documentos_sei_cache
+            WHERE REPLACE(REPLACE(REPLACE(REPLACE(numero_processo, '.', ''), '/', ''), '-', ''), ' ', '') = ?
+              AND id_documento IN ({placeholders})
+            ORDER BY data_coleta DESC""",
+        [numero_normalizado, *ids],
+    )
+    dados = [dict(row) for row in cur.fetchall()]
+    conn.close()
+    return dados
+
+
 def salvar_indice_processo_sei(
     id_procedimento: str,
     numero_processo: str = "",
@@ -571,6 +714,10 @@ def salvar_processo_completo(
     notas_fiscais: str = "",
     valores: str = "",
     origem: str = "MANUAL",
+    categoria_objeto: str = "",
+    objeto_licitacao: str = "",
+    modalidade_licitacao: str = "",
+    fase_licitacao: str = "",
 ):
     conn = conectar()
     cur = conn.cursor()
@@ -578,9 +725,10 @@ def salvar_processo_completo(
         """
         INSERT INTO processos (
             numero, texto, resumo, tema, orgao, regime_legal, tipo_processo,
-            urgencia, caminho_pdf, ids_documentos, contratos, empenhos,
-            notas_fiscais, valores, data_coleta, origem, analisado
-        ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 1)
+            categoria_objeto, objeto_licitacao, modalidade_licitacao,
+            fase_licitacao, urgencia, caminho_pdf, ids_documentos, contratos,
+            empenhos, notas_fiscais, valores, data_coleta, origem, analisado
+        ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 1)
         ON CONFLICT(numero) DO UPDATE SET
             texto          = COALESCE(NULLIF(excluded.texto, ''), processos.texto),
             resumo         = COALESCE(NULLIF(excluded.resumo, ''), processos.resumo),
@@ -588,6 +736,10 @@ def salvar_processo_completo(
             orgao          = COALESCE(NULLIF(excluded.orgao, ''), processos.orgao),
             regime_legal   = COALESCE(NULLIF(excluded.regime_legal, ''), processos.regime_legal),
             tipo_processo  = COALESCE(NULLIF(excluded.tipo_processo, ''), processos.tipo_processo),
+            categoria_objeto = COALESCE(NULLIF(excluded.categoria_objeto, ''), processos.categoria_objeto),
+            objeto_licitacao = COALESCE(NULLIF(excluded.objeto_licitacao, ''), processos.objeto_licitacao),
+            modalidade_licitacao = COALESCE(NULLIF(excluded.modalidade_licitacao, ''), processos.modalidade_licitacao),
+            fase_licitacao = COALESCE(NULLIF(excluded.fase_licitacao, ''), processos.fase_licitacao),
             urgencia       = COALESCE(NULLIF(excluded.urgencia, ''), processos.urgencia),
             caminho_pdf    = COALESCE(NULLIF(excluded.caminho_pdf, ''), processos.caminho_pdf),
             ids_documentos = COALESCE(NULLIF(excluded.ids_documentos, ''), processos.ids_documentos),
@@ -600,8 +752,9 @@ def salvar_processo_completo(
         """,
         (
             numero, texto, resumo, tema, orgao, regime_legal, tipo_processo,
-            urgencia, caminho_pdf, ids_documentos, contratos, empenhos,
-            notas_fiscais, valores, agora(), origem,
+            categoria_objeto, objeto_licitacao, modalidade_licitacao,
+            fase_licitacao, urgencia, caminho_pdf, ids_documentos, contratos,
+            empenhos, notas_fiscais, valores, agora(), origem,
         ),
     )
     conn.commit()
