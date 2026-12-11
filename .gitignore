@@ -68,4 +68,5 @@ loguru.log*
 Thumbs.db
 
 # ---------- CACHE STREAMLIT ----------
-.cache/
+.cache/*.zip
+siconv_historico_situacao.csv.zip
