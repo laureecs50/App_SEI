@@ -817,3 +817,70 @@ if __name__ == "__main__":
     print(f"Tentativas: {json.dumps(res['tentativas'], ensure_ascii=False)}")
     print()
     print(res["texto"][:2000])
+    # ==============================================================================
+# CAMADA DE COMPATIBILIDADE COM app.py
+# ==============================================================================
+
+def get_gemini_key() -> str:
+    return os.getenv("GEMINI_API_KEY", "").strip()
+
+
+def get_groq_key() -> str:
+    return os.getenv("GROQ_API_KEY", "").strip()
+
+
+def ollama_disponivel() -> bool:
+    try:
+        resp = requests.get(f"{OLLAMA_URL}/api/tags", timeout=5)
+        return resp.status_code == 200
+    except requests.RequestException:
+        return False
+
+
+def chamar_gemini(prompt: str, system: str = "", **kwargs) -> str:
+    return _chamar_gemini(
+        sistema=system or SYSTEM_ANALISTA_SEI,
+        usuario=prompt,
+    )
+
+
+def chamar_groq(prompt: str, system: str = "", **kwargs) -> str:
+    return _chamar_groq(
+        sistema=system or SYSTEM_ANALISTA_SEI,
+        usuario=prompt,
+    )
+
+
+def consultar_ia(
+    pergunta: str,
+    contexto: str = "",
+    permitir_ia_externa: bool = False,
+    pesquisar_fontes_oficiais: bool = False,
+) -> str:
+    provedores = ("gemini", "groq", "ollama") if permitir_ia_externa else ("ollama",)
+    usuario = pergunta
+    if contexto and contexto.strip():
+        usuario = f"CONTEXTO:\n{contexto}\n\nPERGUNTA:\n{pergunta}"
+    resultado = analisar_com_ia(
+        sistema=SYSTEM_ANALISTA_SEI,
+        usuario=usuario,
+        temperatura=0.2,
+        max_tokens=4096,
+        provedores_permitidos=provedores,
+    )
+    return resultado.get("texto", "")
+
+
+def gerar_rascunho_modelo_sei(
+    tipo_documento: str,
+    texto_processo: str = "",
+    dados_processo: Optional[Dict[str, Any]] = None,
+    documentos_referencia: Optional[List[Dict[str, Any]]] = None,
+) -> str:
+    resultado = gerar_minuta_com_ia(
+        tipo_documento=tipo_documento,
+        dados_processo=dados_processo or {},
+        documentos_modelo=documentos_referencia or [],
+        instrucoes_adicionais=texto_processo[:4000] if texto_processo else "",
+    )
+    return resultado.get("minuta", "")
