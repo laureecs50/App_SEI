@@ -63,11 +63,27 @@ REGEX_CNPJ = re.compile(r"\b\d{2}\.\d{3}\.\d{3}/\d{4}-\d{2}\b")
 # Regex que aceita CNPJ opcional entre o rótulo e o nome da empresa
 # Regex que aceita CNPJ opcional entre o rótulo e o nome da empresa
 # e NÃO atravessa quebra de linha (só espaço/tab entre palavras do nome)
+# Regex que aceita CNPJ opcional entre o rótulo e o nome da empresa
 REGEX_EMPRESA = re.compile(
     r"(?:empresa|fornecedor|credor|contratad[ao]|prestador(?:\s+de\s+servi[çc]o)?|favorecido)"
     r"[ \t]*[:\-]?[ \t]*"
     r"(?:\d{2}\.\d{3}\.\d{3}/\d{4}-\d{2}[ \t]+)?"
     r"([A-ZÁÉÍÓÚÂÊÔÃÕÇ][A-Za-zÁÉÍÓÚÂÊÔÃÕÇáéíóúâêôãõç \t\.\-&]{4,90})",
+    re.IGNORECASE,
+)
+
+# Regex alternativo: nome da empresa seguido de CNPJ entre parênteses ou hífen
+REGEX_EMPRESA_CNPJ = re.compile(
+    r"([A-ZÁÉÍÓÚÂÊÔÃÕÇ][A-Za-zÁÉÍÓÚÂÊÔÃÕÇáéíóúâêôãõç\s\.\-&]{4,90}?)"
+    r"\s*[-–(]\s*CNPJ\s*[:\-]?\s*(\d{2}\.\d{3}\.\d{3}/\d{4}-\d{2})",
+    re.IGNORECASE,
+)
+
+# Palavras que indicam início de outro campo — cortam o nome da empresa
+_PALAVRAS_CORTE_EMPRESA = re.compile(
+    r"\b(?:Valor|Data|CNPJ|CPF|Processo|Proc|Observa[çc][ãa]o|Situa[çc][ãa]o|"
+    r"Compet[êe]ncia|Atestador|Gest[ãa]o|Unidade|Favorecido|Empenho|Nota|"
+    r"Contrato|Medi[çc][ãa]o|Per[íi]odo|Vig[êe]ncia|Total|Endere[çc]o)\b",
     re.IGNORECASE,
 )
 
@@ -480,17 +496,7 @@ def localizar_empresas(texto: str) -> List[Dict[str, str]]:
         empresas.append({"nome": nome, "cnpj": cnpj})
 
     # 1. Rótulo + [CNPJ] + nome
-    for m in REGEX_EMPRESA.finditer(texto):
-        nome = m.group(1)
-        inicio = max(0, m.start() - 50)
-        contexto = texto[inicio:m.end() + 50]
-        cnpj_m = REGEX_CNPJ.search(contexto)
-        _adicionar(nome, cnpj_m.group(0) if cnpj_m else "")
-
-    # 2. Nome + (CNPJ) ou - CNPJ
-    for m in REGEX_EMPRESA_CNPJ.finditer(texto):
-        _adicionar(m.group(1), m.group(2))
-
+    # Regex que aceita CNPJ opcional entre o rótulo e o nome da empresa
     # 3. CNPJ + nome (ex.: "27.607.675/0001-50 ENGEVAC ENGENHARIA LTDA")
     for m in REGEX_CNPJ.finditer(texto):
         inicio = m.end()
