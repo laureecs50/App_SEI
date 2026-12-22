@@ -93,6 +93,7 @@ from robo_sei import (
     selecionar_documentos_modelo,
 )
 from medicoes import analisar_medicao
+from empenhos import analisar_empenhos
 
 # ==============================================================================
 # CONFIGURAÇÃO GERAL DA PÁGINA
@@ -102,9 +103,6 @@ BASE_DIR = Path(__file__).resolve().parent
 PASTA_PDF = BASE_DIR / "pdfs_processos"
 PASTA_PDF.mkdir(parents=True, exist_ok=True)
 
-# O arquivo tem duplo ".png" no nome (logo_sei.png.png) por histórico.
-# Se renomear no futuro, ajuste esta linha. O try/except evita que o app
-# quebre em clones novos do GitHub (onde *.png é ignorado pelo .gitignore).
 try:
     LOGO_SEI_DATA_URI = (
         "data:image/png;base64,"
@@ -122,7 +120,6 @@ st.set_page_config(
     initial_sidebar_state="expanded",
 )
 
-# Inicializa banco de dados e migrações
 try:
     inicializar()
 except Exception as _erro_init:
@@ -133,9 +130,8 @@ except Exception as _erro_init:
     )
     st.stop()
 
-
 # ==============================================================================
-# VISUAL CYBER-FIBRA
+# VISUAL CYBER-FIBRA (CSS)
 # ==============================================================================
 
 st.markdown("""
@@ -151,7 +147,6 @@ st.markdown("""
         --cyber-text: #e8f3ff;
         --cyber-muted: #9db2c8;
     }
-
     .stApp {
         color: var(--cyber-text);
         background:
@@ -159,36 +154,30 @@ st.markdown("""
             radial-gradient(ellipse at 8% 18%, rgba(23, 167, 193, 0.11), transparent 30rem),
             linear-gradient(145deg, #07111f 0%, #091625 52%, #081321 100%);
     }
-
     [data-testid="stHeader"] {
         background: rgba(7, 17, 31, 0.66);
         border-bottom: 1px solid rgba(123, 194, 225, 0.08);
     }
-
     [data-testid="stSidebar"] {
         background:
             radial-gradient(ellipse at 20% 0%, rgba(72, 231, 245, 0.1), transparent 24rem),
             linear-gradient(180deg, #091624 0%, #0a1726 100%);
         border-right: 1px solid var(--cyber-line);
     }
-
     [data-testid="stSidebar"] [data-testid="stMarkdownContainer"] p {
         color: #c7d7e8;
     }
-
     .sidebar-brand {
         padding: 1.15rem 0 1.35rem;
         margin-bottom: 1rem;
         border-bottom: 1px solid rgba(72, 231, 245, 0.18);
     }
-
     .sidebar-brand-kicker {
         color: #6feaf2;
         font-size: 0.67rem;
         font-weight: 800;
         letter-spacing: 0.17em;
     }
-
     .sidebar-brand-name {
         margin-top: 0.45rem;
         color: #eef7ff;
@@ -196,53 +185,37 @@ st.markdown("""
         font-weight: 800;
         letter-spacing: 0.04em;
     }
-
     .sidebar-brand-subtitle {
         margin-top: 0.35rem;
         color: #94abc1;
         font-size: 0.76rem;
         line-height: 1.5;
     }
-
     [data-testid="stSidebar"] [role="radiogroup"] label {
         padding: 0.48rem 0.65rem;
         border-radius: 10px;
         transition: background-color 140ms ease, color 140ms ease;
     }
-
     [data-testid="stSidebar"] [role="radiogroup"] label:hover {
         background: rgba(72, 231, 245, 0.08);
     }
-
     [data-testid="stSidebar"] [role="radiogroup"] label:has(input:checked) {
         border: 1px solid rgba(72, 231, 245, 0.25);
         background: linear-gradient(90deg, rgba(72, 231, 245, 0.13), rgba(155, 140, 255, 0.07));
         color: #f0fbff;
     }
-
     .main .block-container {
         padding-top: 2.2rem;
         padding-bottom: 3rem;
         max-width: 1500px;
     }
-
     h1, h2, h3 {
         color: #f3f8ff;
         letter-spacing: -0.025em;
     }
-
-    h1 {
-        font-weight: 750;
-    }
-
-    p, label, [data-testid="stMarkdownContainer"] {
-        color: #d6e3f0;
-    }
-
-    [data-testid="stCaptionContainer"], small {
-        color: var(--cyber-muted);
-    }
-
+    h1 { font-weight: 750; }
+    p, label, [data-testid="stMarkdownContainer"] { color: #d6e3f0; }
+    [data-testid="stCaptionContainer"], small { color: var(--cyber-muted); }
     .top-header {
         position: relative;
         overflow: hidden;
@@ -255,7 +228,6 @@ st.markdown("""
             linear-gradient(118deg, rgba(12, 36, 57, 0.96), rgba(11, 24, 43, 0.92));
         box-shadow: 0 18px 54px rgba(0, 0, 0, 0.22), inset 0 1px rgba(255, 255, 255, 0.04);
     }
-
     .top-header::after {
         position: absolute;
         right: 7%;
@@ -266,7 +238,6 @@ st.markdown("""
         content: "";
         opacity: 0.9;
     }
-
     .top-header h1 {
         margin: 0;
         color: #f3f8ff;
@@ -274,13 +245,11 @@ st.markdown("""
         font-weight: 760;
         letter-spacing: -0.04em;
     }
-
     .top-header p {
         margin: 0.55rem 0 0;
         color: #a9bfd4;
         font-size: 0.98rem;
     }
-
     .gov-card, .action-card {
         border: 1px solid rgba(123, 194, 225, 0.18);
         border-radius: 18px;
@@ -288,29 +257,18 @@ st.markdown("""
         box-shadow: 0 12px 34px rgba(0, 0, 0, 0.17);
         transition: border-color 180ms ease, box-shadow 180ms ease, transform 180ms ease;
     }
-
-    .gov-card {
-        padding: 1.25rem 1.4rem;
-        margin-bottom: 1rem;
-    }
-
+    .gov-card { padding: 1.25rem 1.4rem; margin-bottom: 1rem; }
     .gov-card:hover, .action-card:hover {
         border-color: rgba(72, 231, 245, 0.48);
         box-shadow: 0 14px 38px rgba(20, 167, 193, 0.1);
         transform: translateY(-2px);
     }
-
-    .action-card {
-        padding: 1rem;
-        margin-bottom: 0.8rem;
-    }
-
+    .action-card { padding: 1rem; margin-bottom: 0.8rem; }
     .action-card-selected {
         border-color: var(--cyber-cyan);
         background: linear-gradient(145deg, rgba(19, 53, 71, 0.96), rgba(19, 34, 58, 0.96));
         box-shadow: 0 0 0 1px rgba(72, 231, 245, 0.16), 0 0 28px rgba(72, 231, 245, 0.1);
     }
-
     .badge-regime, .badge-orgao, .badge-alerta {
         display: inline-block;
         padding: 0.35rem 0.65rem;
@@ -322,13 +280,11 @@ st.markdown("""
         font-size: 0.78rem;
         font-weight: 700;
     }
-
     .badge-orgao {
         border-color: rgba(155, 140, 255, 0.3);
         background: rgba(155, 140, 255, 0.1);
         color: #d5ccff;
     }
-
     .box-tramitacao {
         padding: 1.1rem 1.25rem;
         margin: 1rem 0;
@@ -337,7 +293,6 @@ st.markdown("""
         border-radius: 0 16px 16px 0;
         background: linear-gradient(110deg, rgba(15, 40, 59, 0.92), rgba(12, 27, 44, 0.76));
     }
-
     div.stButton > button:first-child,
     div.stFormSubmitButton > button:first-child,
     div.stDownloadButton > button:first-child {
@@ -353,7 +308,6 @@ st.markdown("""
         box-shadow: 0 8px 22px rgba(0, 0, 0, 0.16);
         transition: border-color 160ms ease, box-shadow 160ms ease, transform 160ms ease;
     }
-
     div.stLinkButton > a:first-child {
         display: flex;
         width: 100%;
@@ -371,14 +325,12 @@ st.markdown("""
         box-shadow: 0 8px 26px rgba(38, 199, 222, 0.2);
         transition: border-color 160ms ease, box-shadow 160ms ease, transform 160ms ease;
     }
-
     div.stLinkButton > a:hover {
         border-color: #9af4fa;
         box-shadow: 0 0 22px rgba(72, 231, 245, 0.2);
         color: #06121e;
         transform: translateY(-1px);
     }
-
     div.stButton > button:hover,
     div.stFormSubmitButton > button:hover,
     div.stDownloadButton > button:hover {
@@ -386,7 +338,6 @@ st.markdown("""
         box-shadow: 0 0 22px rgba(72, 231, 245, 0.14);
         transform: translateY(-1px);
     }
-
     div.stButton > button[kind="primary"],
     div.stFormSubmitButton > button[kind="primary"] {
         border-color: rgba(72, 231, 245, 0.68);
@@ -394,27 +345,23 @@ st.markdown("""
         color: #06121e;
         box-shadow: 0 8px 26px rgba(38, 199, 222, 0.2);
     }
-
     [data-baseweb="input"], [data-baseweb="select"] > div,
     [data-testid="stTextArea"] textarea, [data-testid="stDateInput"] input {
         border-color: rgba(123, 194, 225, 0.24) !important;
         background-color: rgba(8, 22, 36, 0.9) !important;
         color: var(--cyber-text) !important;
     }
-
     [data-testid="stExpander"], [data-testid="stDataFrame"],
     [data-testid="stTable"], [data-testid="stFileUploaderDropzone"] {
         border-color: rgba(123, 194, 225, 0.2) !important;
         border-radius: 16px !important;
         background-color: rgba(11, 27, 44, 0.76);
     }
-
     [data-testid="stAlert"] {
         border: 1px solid rgba(123, 194, 225, 0.18);
         border-radius: 14px;
         background-color: rgba(13, 31, 49, 0.92);
     }
-
     .home-hero {
         position: relative;
         overflow: hidden;
@@ -428,7 +375,6 @@ st.markdown("""
             linear-gradient(120deg, #0c2438 0%, #10213b 56%, #111b35 100%);
         box-shadow: 0 22px 65px rgba(0, 0, 0, 0.24);
     }
-
     .home-hero::before {
         position: absolute;
         top: 0;
@@ -439,7 +385,6 @@ st.markdown("""
         content: "";
         box-shadow: 0 0 18px rgba(72, 231, 245, 0.62);
     }
-
     .home-eyebrow, .home-card-kicker {
         color: #71edf4;
         font-size: 0.75rem;
@@ -447,7 +392,6 @@ st.markdown("""
         letter-spacing: 0.16em;
         text-transform: uppercase;
     }
-
     .home-hero h1 {
         margin: 0.7rem 0 0.5rem;
         color: #f5f9ff;
@@ -456,7 +400,6 @@ st.markdown("""
         letter-spacing: -0.055em;
         line-height: 1.06;
     }
-
     .home-hero p {
         max-width: 46rem;
         margin: 0;
@@ -464,7 +407,6 @@ st.markdown("""
         font-size: 1.02rem;
         line-height: 1.7;
     }
-
     .home-card {
         min-height: 226px;
         padding: 1.35rem;
@@ -476,7 +418,6 @@ st.markdown("""
         box-shadow: 0 14px 32px rgba(0, 0, 0, 0.18);
         color: #eaf5ff;
     }
-
     .flip-card {
         position: relative;
         display: block;
@@ -486,7 +427,6 @@ st.markdown("""
         outline: none;
         cursor: pointer;
     }
-
     .flip-card-toggle {
         position: absolute;
         width: 1px;
@@ -495,7 +435,6 @@ st.markdown("""
         clip-path: inset(50%);
         white-space: nowrap;
     }
-
     .flip-card-inner {
         position: relative;
         width: 100%;
@@ -503,18 +442,15 @@ st.markdown("""
         transition: transform 620ms cubic-bezier(0.2, 0.75, 0.25, 1);
         transform-style: preserve-3d;
     }
-
     .flip-card:hover .flip-card-inner,
     .flip-card-toggle:checked + .flip-card-inner {
         transform: rotateY(180deg);
     }
-
     .flip-card-toggle:focus-visible + .flip-card-inner {
         outline: 2px solid var(--cyber-cyan);
         outline-offset: 4px;
         border-radius: 20px;
     }
-
     .flip-card-front, .flip-card-back {
         position: absolute;
         inset: 0;
@@ -532,7 +468,6 @@ st.markdown("""
         backface-visibility: hidden;
         -webkit-backface-visibility: hidden;
     }
-
     .flip-card-front::after, .flip-card-back::after {
         position: absolute;
         right: -3rem;
@@ -545,7 +480,6 @@ st.markdown("""
         content: "";
         pointer-events: none;
     }
-
     .flip-card-back {
         border-color: rgba(155, 140, 255, 0.42);
         background:
@@ -553,7 +487,6 @@ st.markdown("""
             linear-gradient(145deg, #12223b, #0e263a);
         transform: rotateY(180deg);
     }
-
     .home-card-icon {
         display: inline-flex;
         width: 2.7rem;
@@ -566,7 +499,6 @@ st.markdown("""
         color: #8df2f7;
         font-size: 1.35rem;
     }
-
     .home-card-logo {
         display: inline-flex;
         width: 4.1rem;
@@ -578,14 +510,12 @@ st.markdown("""
         border-radius: 12px;
         background: #f7fbff;
     }
-
     .home-card-logo img {
         display: block;
         width: 100%;
         height: 100%;
         object-fit: contain;
     }
-
     .flip-card-title {
         position: relative;
         z-index: 1;
@@ -595,7 +525,6 @@ st.markdown("""
         font-weight: 700;
         letter-spacing: -0.02em;
     }
-
     .flip-card p {
         position: relative;
         z-index: 1;
@@ -604,7 +533,6 @@ st.markdown("""
         font-size: 0.91rem;
         line-height: 1.52;
     }
-
     .flip-card-back p {
         margin-top: 0.55rem;
         color: #c2d2e2;
@@ -612,25 +540,15 @@ st.markdown("""
         overflow-y: auto;
         white-space: pre-line;
     }
-
     .home-card-hint {
         color: #7d96ad;
         font-size: 0.75rem;
         letter-spacing: 0.03em;
     }
-
     @media (max-width: 700px) {
-        .top-header {
-            padding: 1.35rem;
-            border-radius: 18px;
-        }
-
-        .flip-card, .home-card {
-            min-height: 270px;
-            height: 270px;
-        }
+        .top-header { padding: 1.35rem; border-radius: 18px; }
+        .flip-card, .home-card { min-height: 270px; height: 270px; }
     }
-
     @media (prefers-reduced-motion: reduce) {
         *, *::before, *::after {
             scroll-behavior: auto !important;
@@ -641,7 +559,6 @@ st.markdown("""
     }
 </style>
 """, unsafe_allow_html=True)
-
 
 # ==============================================================================
 # ESTADO DA SESSÃO
@@ -668,7 +585,6 @@ if "sei_login_confirmado" not in st.session_state:
 
 
 def _sincronizar_contexto_processo_ativo() -> Dict[str, Any]:
-    """Retorna o contexto da última leitura e o publica como estado compartilhado."""
     resultado = st.session_state.get("resultado_analise") or {}
     numero = str(st.session_state.get("processo_ativo") or resultado.get("numero") or "").strip()
     contexto = {
@@ -683,10 +599,7 @@ def _sincronizar_contexto_processo_ativo() -> Dict[str, Any]:
     return contexto
 
 
-contexto_processo_compartilhado = _sincronizar_contexto_processo_ativo()
-
-
-def _analisar_numero_colado_automaticamente() -> None:
+contexto_processo_compartilhado = _sincronizar_contexto_processo_ativo()def _analisar_numero_colado_automaticamente() -> None:
     numero = extrair_numero_processo(str(st.session_state.get("input_num_manual") or ""))
     if not numero:
         return
@@ -712,12 +625,8 @@ def _analisar_numero_colado_automaticamente() -> None:
         if id_procedimento:
             status = robo.iniciar_leitura_processo_id_background(
                 id_procedimento,
-                permitir_ia_externa=bool(
-                    st.session_state.get("permitir_ia_externa", False)
-                ),
-                pesquisar_fontes_oficiais=bool(
-                    st.session_state.get("pesquisar_fontes_oficiais", False)
-                ),
+                permitir_ia_externa=bool(st.session_state.get("permitir_ia_externa", False)),
+                pesquisar_fontes_oficiais=bool(st.session_state.get("pesquisar_fontes_oficiais", False)),
             )
             st.session_state["processo_sei_tarefa_id"] = status["id"]
             return
@@ -732,7 +641,6 @@ def _analisar_numero_colado_automaticamente() -> None:
 
 
 def _registrar_leitura_sei(resultado: Dict[str, Any]) -> str:
-    """Valida o resultado da leitura antes de publicá-lo para as áreas da aplicação."""
     if not resultado.get("sucesso"):
         return str(resultado.get("mensagem") or "A leitura do processo não foi concluída.")
 
@@ -793,17 +701,12 @@ def _publicar_analise_automatica(
     escopo_leitura: Optional[Dict[str, Any]] = None,
     mensagem: str = "",
 ) -> bool:
-    """Compartilha a primeira análise lida entre as abas sem substituir seleção ativa."""
     if st.session_state.get("resultado_analise") or st.session_state.get("processo_ativo"):
         return False
     dados_locais = analise.get("local")
     if not isinstance(dados_locais, dict):
         return False
-    numero = str(
-        analise.get("numero")
-        or dados_locais.get("numero")
-        or ""
-    ).strip()
+    numero = str(analise.get("numero") or dados_locais.get("numero") or "").strip()
     if not numero:
         return False
     erro = _registrar_leitura_sei({
@@ -826,9 +729,7 @@ def _aplicar_texto_processo_pendente() -> None:
     if not texto.strip():
         return
 
-    texto_anterior = str(
-        st.session_state.get("texto_processo_sei_auto_preenchido") or ""
-    )
+    texto_anterior = str(st.session_state.get("texto_processo_sei_auto_preenchido") or "")
     texto_atual = str(st.session_state.get("area_texto_processo") or "")
     if pendente.get("substituir") or not texto_atual or texto_atual == texto_anterior:
         st.session_state["area_texto_processo"] = texto
@@ -842,7 +743,6 @@ def _aplicar_texto_processo_pendente() -> None:
 
 
 def _processar_leitura_processo_background(robo: Any) -> bool:
-    """Publica uma leitura SEI concluída sem bloquear as abas do app."""
     status = robo.status_tarefa_background()
     tarefa_id = str(st.session_state.get("processo_sei_tarefa_id") or "")
     if (
@@ -889,9 +789,7 @@ def _processar_leitura_processo_background(robo: Any) -> bool:
 def _processar_resultado_lista_background(status: Dict[str, Any]) -> None:
     if status.get("tipo") != "LISTA":
         return
-    if status.get("status") == "CONCLUIDA" and isinstance(
-        status.get("resultado"), dict
-    ):
+    if status.get("status") == "CONCLUIDA" and isinstance(status.get("resultado"), dict):
         tarefa_id = status.get("id")
         if st.session_state.get("lista_sei_tarefa_consumida") != tarefa_id:
             st.session_state["lista_sei_tarefa_consumida"] = tarefa_id
@@ -900,9 +798,7 @@ def _processar_resultado_lista_background(status: Dict[str, Any]) -> None:
                 for item in status["resultado"].get("resultados") or []:
                     analise = item.get("analise")
                     if isinstance(analise, dict) and _publicar_analise_automatica(
-                        analise,
-                        item.get("escopo_leitura"),
-                        item.get("mensagem_leitura", ""),
+                        analise, item.get("escopo_leitura"), item.get("mensagem_leitura", "")
                     ):
                         break
             st.rerun()
@@ -962,27 +858,20 @@ def _processar_atribuidos_background(robo: Any) -> bool:
             "mensagem": "A leitura não retornou dados válidos.",
         }
     st.session_state["processos_atribuidos_tarefa_consumida"] = tarefa_id
-    st.session_state["processos_atribuidos_resultado"] = (
-        resultado.get("processos") or []
-    )
+    st.session_state["processos_atribuidos_resultado"] = resultado.get("processos") or []
     st.session_state["processos_atribuidos_erros"] = resultado.get("erros") or []
     st.session_state["processos_atribuidos_mensagem"] = resultado.get("mensagem") or ""
     if not st.session_state.get("resultado_analise"):
         for analise in st.session_state["processos_atribuidos_resultado"]:
             if isinstance(analise, dict) and _publicar_analise_automatica(
-                analise,
-                analise.get("escopo_leitura"),
-                analise.get("mensagem_leitura", ""),
+                analise, analise.get("escopo_leitura"), analise.get("mensagem_leitura", "")
             ):
                 break
     st.rerun()
     return True
 
 
-def _agendar_leitura_atribuidos_automatica(
-    robo: Any,
-    status: Dict[str, Any],
-) -> Dict[str, Any]:
+def _agendar_leitura_atribuidos_automatica(robo: Any, status: Dict[str, Any]) -> Dict[str, Any]:
     if not st.session_state.get("leitura_atribuidos_automatica", True):
         return status
     if status.get("ativa"):
@@ -995,12 +884,8 @@ def _agendar_leitura_atribuidos_automatica(
 
     status = robo.iniciar_leitura_atribuidos_background(
         limite=None,
-        permitir_ia_externa=bool(
-            st.session_state.get("permitir_ia_externa", False)
-        ),
-        pesquisar_fontes_oficiais=bool(
-            st.session_state.get("pesquisar_fontes_oficiais", False)
-        ),
+        permitir_ia_externa=bool(st.session_state.get("permitir_ia_externa", False)),
+        pesquisar_fontes_oficiais=bool(st.session_state.get("pesquisar_fontes_oficiais", False)),
     )
     if status.get("tipo") == "ATRIBUIDOS":
         st.session_state["processos_atribuidos_tarefa_id"] = status["id"]
@@ -1046,10 +931,7 @@ def _garantir_sessao_sei_aberta(robo: Any) -> bool:
     return True
 
 
-def _agendar_leitura_lista_automatica(
-    robo: Any,
-    status: Dict[str, Any],
-) -> Dict[str, Any]:
+def _agendar_leitura_lista_automatica(robo: Any, status: Dict[str, Any]) -> Dict[str, Any]:
     if not st.session_state.get("leitura_sei_automatica"):
         return status
     if status.get("ativa") or status.get("tipo") in ("PROCESSO_TELA", "PROCESSO_ID"):
@@ -1070,7 +952,6 @@ def _abrir_processo_no_analisador(
     numero_processo: str,
     analise: Optional[Dict[str, Any]] = None,
 ) -> None:
-    """Abre a análise específica do card selecionado, com fallback para histórico local."""
     detalhe = obter_detalhe_processo(numero_processo)
     processo = detalhe.get("processo") or {}
     analise_salva = detalhe.get("analise") or {}
@@ -1084,10 +965,7 @@ def _abrir_processo_no_analisador(
         resultado["numero"] = numero_processo
         orientacao = resultado["orientacao"]
     else:
-        dados_locais = extrair_dados_locais(
-            processo.get("texto") or "",
-            numero_processo,
-        )
+        dados_locais = extrair_dados_locais(processo.get("texto") or "", numero_processo)
         orientacao = diagnosticar_e_orientar(dados_locais)
         if analise_salva.get("destino_sugerido"):
             orientacao["unidade_destino"] = analise_salva["destino_sugerido"]
@@ -1136,11 +1014,7 @@ def _assunto_catalogo_processos_sei(registro: Dict[str, Any]) -> str:
         return re.sub(r"[^a-z0-9]+", "", sem_acentos.casefold())
 
     assuntos_candidatos = [
-        re.sub(
-            r"\s+",
-            " ",
-            str(registro.get(campo) or ""),
-        ).strip()
+        re.sub(r"\s+", " ", str(registro.get(campo) or "")).strip()
         for campo in ("objeto_licitacao", "tema")
     ]
     termos_genericos = {
@@ -1158,11 +1032,7 @@ def _assunto_catalogo_processos_sei(registro: Dict[str, Any]) -> str:
         if tema and tema_normalizado not in termos_genericos:
             return tema
 
-    documento = re.sub(
-        r"\s+",
-        " ",
-        str(registro.get("primeiro_documento") or ""),
-    ).strip()
+    documento = re.sub(r"\s+", " ", str(registro.get("primeiro_documento") or "")).strip()
     documentos_genericos = {
         "documento sei", "termo de referencia", "solicitacao",
         "oficio", "memorando", "despacho",
@@ -1182,11 +1052,7 @@ def _assunto_catalogo_processos_sei(registro: Dict[str, Any]) -> str:
         ):
             return trecho[:180]
 
-    tipo = re.sub(
-        r"\s+",
-        " ",
-        str(registro.get("tipo_processo") or ""),
-    ).strip()
+    tipo = re.sub(r"\s+", " ", str(registro.get("tipo_processo") or "")).strip()
     return tipo or documento or "Assunto não identificado"
 
 
@@ -1215,42 +1081,22 @@ def _catalogo_resultados_leitura_sei(resultado: Dict[str, Any]) -> List[Dict[str
         else:
             status_leitura = "FALHA"
 
-        registros.append(
-            {
-                "numero_processo": item.get("numero_processo") or "",
-                "id_procedimento": item.get("id_procedimento") or "",
-                "tipo_processo": local.get("tipo_processo") or "",
-                "tema": ia.get("tema") or local.get("tema") or "",
-                "categoria_objeto": (
-                    ia.get("categoria_objeto")
-                    or local.get("categoria_objeto")
-                    or ""
-                ),
-                "objeto_licitacao": (
-                    ia.get("objeto_licitacao")
-                    or ia.get("tema")
-                    or ""
-                ),
-                "modalidade_licitacao": (
-                    ia.get("modalidade_licitacao")
-                    or local.get("modalidade_licitacao")
-                    or "NÃO IDENTIFICADA"
-                ),
-                "fase_licitacao": (
-                    ia.get("fase_licitacao")
-                    or local.get("fase_licitacao")
-                    or "NÃO IDENTIFICADA"
-                ),
-                "resumo": item.get("resumo") or ia.get("resumo") or "",
-                "primeiro_documento": primeiro_documento,
-                "status_leitura": status_leitura,
-                "documentos_lidos": item.get("documentos_lidos") or 0,
-                "documentos_identificados": (
-                    item.get("documentos_identificados") or 0
-                ),
-                "erro_leitura": "; ".join(str(falha) for falha in falhas),
-            }
-        )
+        registros.append({
+            "numero_processo": item.get("numero_processo") or "",
+            "id_procedimento": item.get("id_procedimento") or "",
+            "tipo_processo": local.get("tipo_processo") or "",
+            "tema": ia.get("tema") or local.get("tema") or "",
+            "categoria_objeto": ia.get("categoria_objeto") or local.get("categoria_objeto") or "",
+            "objeto_licitacao": ia.get("objeto_licitacao") or ia.get("tema") or "",
+            "modalidade_licitacao": ia.get("modalidade_licitacao") or local.get("modalidade_licitacao") or "NÃO IDENTIFICADA",
+            "fase_licitacao": ia.get("fase_licitacao") or local.get("fase_licitacao") or "NÃO IDENTIFICADA",
+            "resumo": item.get("resumo") or ia.get("resumo") or "",
+            "primeiro_documento": primeiro_documento,
+            "status_leitura": status_leitura,
+            "documentos_lidos": item.get("documentos_lidos") or 0,
+            "documentos_identificados": item.get("documentos_identificados") or 0,
+            "erro_leitura": "; ".join(str(falha) for falha in falhas),
+        })
     return registros
 
 
@@ -1261,7 +1107,6 @@ def _render_dados_de_tramitacao(
     chave: str,
     rascunho: str = "",
 ) -> None:
-    """Exibe fontes, destino sugerido, contato externo e perfis de assinatura para conferência."""
     tipo_documento = str(orientacao.get("tipo_documento_sei") or "Documento a confirmar")
     tipo_normalizado = tipo_documento.casefold()
     if any(termo in tipo_normalizado for termo in ("atesto", "recebimento", "medição", "medicao")):
@@ -1334,18 +1179,9 @@ def _render_dados_de_tramitacao(
             or cobertura_modelo
         ):
             with st.expander("Andamento identificado pela IA", expanded=True):
-                st.write(
-                    "**Etapa/situação identificada:**",
-                    status_andamento or "Não identificada nos dados enviados.",
-                )
-                st.write(
-                    "**Última movimentação comprovada no texto:**",
-                    ultima_movimentacao or "Não identificada nos dados enviados.",
-                )
-                st.write(
-                    "**Unidade atual:**",
-                    unidade_atual or "Não confirmada pelos dados fornecidos.",
-                )
+                st.write("**Etapa/situação identificada:**", status_andamento or "Não identificada nos dados enviados.")
+                st.write("**Última movimentação comprovada no texto:**", ultima_movimentacao or "Não identificada nos dados enviados.")
+                st.write("**Unidade atual:**", unidade_atual or "Não confirmada pelos dados fornecidos.")
                 if contexto_modelo:
                     st.caption(
                         f"Contexto da IA: {contexto_modelo.get('caracteres_enviados', 0)} "
@@ -1385,17 +1221,11 @@ def _render_dados_de_tramitacao(
                 )
                 evidencia_movimentacao = " ".join(
                     str(valor or "")
-                    for valor in (
-                        unidade_atual,
-                        ultima_movimentacao,
-                        status_andamento,
-                    )
+                    for valor in (unidade_atual, ultima_movimentacao, status_andamento)
                 )
                 unidades_confirmadas = {
                     unidade.casefold()
-                    for unidade in extrair_unidades_administrativas(
-                        evidencia_movimentacao
-                    )
+                    for unidade in extrair_unidades_administrativas(evidencia_movimentacao)
                 }
                 for indice, etapa in enumerate(etapas_fluxo, 1):
                     if isinstance(etapa, dict):
@@ -1414,13 +1244,9 @@ def _render_dados_de_tramitacao(
                         continue
                     unidades_destino = {
                         unidade.casefold()
-                        for unidade in extrair_unidades_administrativas(
-                            destino_etapa
-                        )
+                        for unidade in extrair_unidades_administrativas(destino_etapa)
                     }
-                    confirmada_no_texto = bool(
-                        unidades_confirmadas.intersection(unidades_destino)
-                    )
+                    confirmada_no_texto = bool(unidades_confirmadas.intersection(unidades_destino))
                     marcador_etapa = "🔵" if confirmada_no_texto else "🔴"
                     situacao_etapa = (
                         "unidade/movimentação identificada no texto"
@@ -1428,8 +1254,7 @@ def _render_dados_de_tramitacao(
                         else "etapa de referência ainda não confirmada"
                     )
                     st.markdown(
-                        f"{marcador_etapa} **Etapa {ordem_etapa}: {destino_etapa}** "
-                        f"— {situacao_etapa}"
+                        f"{marcador_etapa} **Etapa {ordem_etapa}: {destino_etapa}** — {situacao_etapa}"
                     )
                     if logica_etapa:
                         st.caption(f"Atuação esperada: {logica_etapa}")
@@ -1578,6 +1403,15 @@ AREAS_PAINEL = [
         "resumo": "Veja processos da sessão SEI agrupados pelo assunto identificado.",
         "detalhe": "Números, primeiro documento, resumo e cobertura da leitura.",
     },
+    {
+        "id": "empenhos",
+        "menu": "10. Empenhos",
+        "icone": "▣",
+        "titulo": "Empenhos e notas fiscais",
+        "botao": "Abrir empenhos",
+        "resumo": "Valores de empenho, notas fiscais e saldos de contrato por empresa.",
+        "detalhe": "Empenhos, notas fiscais, contratos e ARP organizados por empresa e data.",
+    },
 ]
 
 
@@ -1604,19 +1438,15 @@ OPCOES_MENU = [
     "7. Consultoria IA",
     "8. SEI por tipo de processo",
     "9. Configurações",
+    "10. Empenhos",
 ]
 
-# Garante que o estado nunca fique com valor inválido
-# (evita StreamlitAPIException quando o menu é alterado por callback)
 if (
     "menu_principal" not in st.session_state
     or st.session_state["menu_principal"] not in OPCOES_MENU
 ):
     st.session_state["menu_principal"] = OPCOES_MENU[0]
 
-# O widget usa uma key própria; o estado real fica em "menu_principal",
-# que pode ser mutado com segurança por callbacks como
-# _navegar_para_area() e _abrir_processo_no_analisador().
 menu = st.sidebar.radio(
     "Navegar por área",
     OPCOES_MENU,
@@ -1625,7 +1455,6 @@ menu = st.sidebar.radio(
 )
 st.session_state["menu_principal"] = menu
 
-# Status rápido da IA no rodapé da Sidebar
 st.sidebar.markdown("---")
 status_ollama = "🟢 Ativo (Local)" if ollama_disponivel() else "⚪ Inativo"
 tem_gemini = "🟢 Configurado" if bool(get_gemini_key()) else "🟡 Não configurado"
@@ -1658,15 +1487,13 @@ st.sidebar.checkbox(
     ),
 )
 
+
 @st.fragment(run_every=5.0)
 def monitorar_processo_sei_em_segundo_plano():
     robo_monitor = get_robo()
     if not robo_monitor.esta_conectado():
         if st.session_state.get("sei_login_confirmado"):
             st.session_state["sei_login_confirmado"] = False
-            # NÃO chamar st.rerun() aqui: o fragment já reexecuta a cada 5s.
-            # Chamar rerun dentro do fragment pode causar loop quando o robô
-            # permanece desconectado por muito tempo.
         return
     if _processar_atribuidos_background(robo_monitor):
         return
@@ -1691,10 +1518,7 @@ def monitorar_processo_sei_em_segundo_plano():
 
     try:
         url_atual = robo_monitor.driver.current_url or ""
-        id_procedimento = re.search(
-            r"(?:[?&])id_procedimento=(\d+)",
-            url_atual,
-        )
+        id_procedimento = re.search(r"(?:[?&])id_procedimento=(\d+)", url_atual)
         if not url_atual.startswith(URL_SEI):
             return
         if id_procedimento:
@@ -1713,12 +1537,8 @@ def monitorar_processo_sei_em_segundo_plano():
             return
         st.session_state["processo_sei_foco_lido"] = chave_leitura
         status = robo_monitor.iniciar_leitura_processo_tela_background(
-            permitir_ia_externa=bool(
-                st.session_state.get("permitir_ia_externa", False)
-            ),
-            pesquisar_fontes_oficiais=bool(
-                st.session_state.get("pesquisar_fontes_oficiais", False)
-            ),
+            permitir_ia_externa=bool(st.session_state.get("permitir_ia_externa", False)),
+            pesquisar_fontes_oficiais=bool(st.session_state.get("pesquisar_fontes_oficiais", False)),
         )
         st.session_state["processo_sei_tarefa_id"] = status["id"]
         st.info("Leitura do processo SEI iniciada em segundo plano.")
@@ -1726,8 +1546,7 @@ def monitorar_processo_sei_em_segundo_plano():
 
     if "acao=procedimento_controlar" in url_atual:
         status = _agendar_leitura_atribuidos_automatica(
-            robo_monitor,
-            robo_monitor.status_tarefa_background(),
+            robo_monitor, robo_monitor.status_tarefa_background()
         )
         if status.get("tipo") == "ATRIBUIDOS":
             st.info(
@@ -1735,10 +1554,7 @@ def monitorar_processo_sei_em_segundo_plano():
                 "as abas do app continuam disponíveis."
             )
             return
-        status = _agendar_leitura_lista_automatica(
-            robo_monitor,
-            status,
-        )
+        status = _agendar_leitura_lista_automatica(robo_monitor, status)
         _processar_resultado_lista_background(status)
         if status.get("ativa"):
             st.info(
@@ -1757,9 +1573,7 @@ def _montar_dados_painel_inicio() -> Dict[str, Any]:
     orientacao = analise.get("orientacao") or {}
     escopo = st.session_state.get("escopo_leitura_atual") or {}
     acao = orientacao.get("acao_recomendada") or {}
-    numero_ativo = str(
-        analise.get("numero") or st.session_state.get("processo_ativo") or ""
-    ).strip()
+    numero_ativo = str(analise.get("numero") or st.session_state.get("processo_ativo") or "").strip()
     resumo_ativo = str(ia_resultado.get("resumo") or "").strip()
     proxima_acao = str(
         acao.get("descricao")
@@ -1791,18 +1605,12 @@ def _montar_dados_painel_inicio() -> Dict[str, Any]:
         processos_vistos.add(chave)
         analise_card = dict(analise) if isinstance(analise, dict) else {}
         if not analise_card.get("escopo_leitura"):
-            analise_card["escopo_leitura"] = (
-                escopo if numero_texto == numero_ativo else {}
-            )
+            analise_card["escopo_leitura"] = escopo if numero_texto == numero_ativo else {}
         linhas.append({
             "Processo SEI": numero_texto,
             "Resumo lido": str(resumo or "Resumo não disponível; conferir os autos."),
-            "Próxima ação sugerida": str(
-                proxima or "Providência não identificada; conferir os autos."
-            ),
-            "Destino sugerido": str(
-                unidade or "Unidade de destino não identificada; confirmar no SEI-RN."
-            ),
+            "Próxima ação sugerida": str(proxima or "Providência não identificada; conferir os autos."),
+            "Destino sugerido": str(unidade or "Unidade de destino não identificada; confirmar no SEI-RN."),
             "Cobertura": str(cobertura or "Não informada"),
             "Análise": analise_card,
         })
@@ -1814,14 +1622,7 @@ def _montar_dados_painel_inicio() -> Dict[str, Any]:
                 cobertura_ativa = "Sem falhas detectadas nos itens acessíveis"
             elif escopo.get("falhas_leitura") or escopo.get("processos_nao_abertos"):
                 cobertura_ativa = "Parcial; há itens não acessados"
-        adicionar_linha(
-            numero_ativo,
-            resumo_ativo,
-            proxima_acao,
-            destino,
-            cobertura_ativa,
-            analise,
-        )
+        adicionar_linha(numero_ativo, resumo_ativo, proxima_acao, destino, cobertura_ativa, analise)
 
     for processo in st.session_state.get("processos_atribuidos_resultado") or []:
         if not isinstance(processo, dict):
@@ -1873,9 +1674,7 @@ def _montar_dados_painel_inicio() -> Dict[str, Any]:
             f"Destino sugerido: {primeiro['Destino sugerido']}\n"
             f"Cobertura: {primeiro['Cobertura']}"
         )
-        status_leitura = (
-            f"{len(linhas)} processo(s) identificado(s) nesta sessão do SEI."
-        )
+        status_leitura = f"{len(linhas)} processo(s) identificado(s) nesta sessão do SEI."
     else:
         texto_base = "Nenhum processo foi lido nesta sessão."
         if st.session_state.get("sei_login_confirmado"):
@@ -1888,15 +1687,9 @@ def _montar_dados_painel_inicio() -> Dict[str, Any]:
     medicoes = dados_locais.get("medicoes") or []
     if not isinstance(medicoes, (list, tuple)):
         medicoes = [medicoes] if medicoes else []
-    tipo_documento = str(
-        orientacao.get("tipo_documento_sei") or "Tipo documental não identificado."
-    )
+    tipo_documento = str(orientacao.get("tipo_documento_sei") or "Tipo documental não identificado.")
     documentos_lidos = escopo.get("documentos_lidos", 0) if isinstance(escopo, dict) else 0
-    documentos_identificados = (
-        escopo.get("documentos_identificados", 0)
-        if isinstance(escopo, dict)
-        else 0
-    )
+    documentos_identificados = escopo.get("documentos_identificados", 0) if isinstance(escopo, dict) else 0
     numeros = ", ".join(linha["Processo SEI"] for linha in linhas[:5])
     if len(linhas) > 5:
         numeros += f" e mais {len(linhas) - 5} processo(s)"
@@ -1931,6 +1724,10 @@ def _montar_dados_painel_inicio() -> Dict[str, Any]:
             "Processos da sessão SEI agrupados por categoria e objeto, com "
             "modalidade, fase e cobertura da leitura."
         ),
+        "empenhos": (
+            f"{texto_base}\nValores de empenho, notas fiscais e saldos de contrato "
+            "organizados por empresa e fonte (OGU/OGE)."
+        ),
     }
     resumo_card = {
         area_id: (
@@ -1940,7 +1737,7 @@ def _montar_dados_painel_inicio() -> Dict[str, Any]:
         )
         for area_id in (
             "sei", "analise", "processos", "medicoes", "modelos", "leitura",
-            "unidades", "ia", "processos_tipo",
+            "unidades", "ia", "processos_tipo", "empenhos",
         )
     }
     return {
@@ -1997,10 +1794,7 @@ if menu == "0. Central de comando":
                         type="primary",
                         width="stretch",
                         on_click=_abrir_processo_no_analisador,
-                        args=(
-                            linha_processo["Processo SEI"],
-                            linha_processo["Análise"],
-                        ),
+                        args=(linha_processo["Processo SEI"], linha_processo["Análise"]),
                         help="Abre a análise correspondente a este processo.",
                     )
                 with col_analise:
@@ -2029,9 +1823,7 @@ if menu == "0. Central de comando":
         for area in AREAS_PAINEL
         if not termo_area
         or termo_area
-        in " ".join(
-            (area["titulo"], area["resumo"], area["detalhe"])
-        ).casefold()
+        in " ".join((area["titulo"], area["resumo"], area["detalhe"])).casefold()
     ]
 
     if not areas_visiveis:
@@ -2108,8 +1900,6 @@ if menu == "0. Central de comando":
         "As rotas, classificações e sugestões do painel são apoio à conferência; "
         "a validação final deve ser feita nos autos e no cadastro vigente do SEI."
     )
-
-
 # ==============================================================================
 # 1. ABA: ANÁLISE RÁPIDA / LEITURA EM TELA (PRINCIPAL)
 # ==============================================================================
@@ -2144,7 +1934,6 @@ elif menu == "1. Análise de processo":
         with st.expander("Relatório de cobertura da leitura"):
             st.json(escopo_leitura_atual)
 
-    # PAINEL DE CONEXÃO DIRETA COM O NAVEGADOR DO SEI-RN (SEM CMD PRETO, SEM DUPLICATAS)
     robo = get_robo()
     conectado = robo.esta_conectado()
 
@@ -2168,10 +1957,7 @@ elif menu == "1. Análise de processo":
         if conectado and not status["ativa"]:
             try:
                 url_atual = robo.driver.current_url or ""
-                id_procedimento = re.search(
-                    r"(?:[?&])id_procedimento=(\d+)",
-                    url_atual,
-                )
+                id_procedimento = re.search(r"(?:[?&])id_procedimento=(\d+)", url_atual)
                 if (
                     (url_atual.startswith(URL_SEI) or "://sei.rn.gov.br/" in url_atual)
                     and id_procedimento
@@ -2184,17 +1970,11 @@ elif menu == "1. Análise de processo":
                     if st.session_state.get("processo_sei_foco_lido") != chave_leitura:
                         st.session_state["processo_sei_foco_lido"] = chave_leitura
                         status = robo.iniciar_leitura_processo_tela_background(
-                            permitir_ia_externa=bool(
-                                st.session_state.get("permitir_ia_externa", False)
-                            ),
-                            pesquisar_fontes_oficiais=bool(
-                                st.session_state.get("pesquisar_fontes_oficiais", False)
-                            ),
+                            permitir_ia_externa=bool(st.session_state.get("permitir_ia_externa", False)),
+                            pesquisar_fontes_oficiais=bool(st.session_state.get("pesquisar_fontes_oficiais", False)),
                         )
                         st.session_state["processo_sei_tarefa_id"] = status["id"]
-                        st.info(
-                            "Leitura automática do processo SEI iniciada em segundo plano."
-                        )
+                        st.info("Leitura automática do processo SEI iniciada em segundo plano.")
             except WebDriverException as erro:
                 st.session_state["mensagem_auto_sei"] = (
                     f"Não foi possível verificar a aba SEI em foco: {erro}"
@@ -2209,9 +1989,7 @@ elif menu == "1. Análise de processo":
                 ):
                     status = _agendar_leitura_atribuidos_automatica(robo, status)
                     if status.get("tipo") == "ATRIBUIDOS":
-                        st.info(
-                            "Leitura automática dos processos atribuídos em andamento."
-                        )
+                        st.info("Leitura automática dos processos atribuídos em andamento.")
                         return
                     status = _agendar_leitura_lista_automatica(robo, status)
             except WebDriverException as erro:
@@ -2329,9 +2107,7 @@ elif menu == "1. Análise de processo":
             if resultado_lote.get("sucesso"):
                 st.success(resultado_lote.get("mensagem", "Leitura concluída."))
             elif resultado_lote.get("resultados"):
-                st.warning(
-                    resultado_lote.get("mensagem", "Leitura parcial; confira as lacunas.")
-                )
+                st.warning(resultado_lote.get("mensagem", "Leitura parcial; confira as lacunas."))
             else:
                 st.error(resultado_lote.get("mensagem", "Não foi possível ler a lista."))
 
@@ -2344,11 +2120,7 @@ elif menu == "1. Análise de processo":
                             "ID do procedimento": item.get("id_procedimento"),
                             "Documentos identificados": item.get("documentos_identificados", 0),
                             "Textos extraídos": item.get("documentos_lidos", 0),
-                            "Cobertura": (
-                                "Integral confirmada"
-                                if item.get("sucesso")
-                                else "Parcial / não confirmada"
-                            ),
+                            "Cobertura": "Integral confirmada" if item.get("sucesso") else "Parcial / não confirmada",
                             "Resumo para triagem": item.get("resumo", ""),
                             "Providência sugerida (conferir)": item.get("proxima_acao", ""),
                             "Destino sugerido (confirmar)": item.get("destino_sugerido", ""),
@@ -2360,11 +2132,7 @@ elif menu == "1. Análise de processo":
                     alt="Cobertura da leitura em lote dos processos do SEI",
                 )
                 for item in resultados_lote:
-                    numero_item = (
-                        item.get("numero_processo")
-                        or item.get("id_procedimento")
-                        or "Processo sem identificador"
-                    )
+                    numero_item = item.get("numero_processo") or item.get("id_procedimento") or "Processo sem identificador"
                     with st.expander(f"Próximos passos — {numero_item}"):
                         st.write("**Resumo para triagem:**", item.get("resumo", "Não disponível."))
                         contexto_modelo = item.get("contexto_modelo") or {}
@@ -2380,36 +2148,21 @@ elif menu == "1. Análise de processo":
                                 "A IA recebeu trechos do início e do fim; partes intermediárias "
                                 "foram omitidas. Confira os autos antes de concluir."
                             )
-                        if (
-                            cobertura_modelo.get("relatorio_recebido")
-                            and not cobertura_modelo.get("sem_falhas_detectadas")
-                        ):
+                        if cobertura_modelo.get("relatorio_recebido") and not cobertura_modelo.get("sem_falhas_detectadas"):
                             st.warning(
                                 "A leitura do SEI foi parcial; não conclua pela ausência "
                                 "de informação que não pôde ser extraída."
                             )
-                        st.write(
-                            "**Providência sugerida:**",
-                            item.get("proxima_acao", "Revisar os autos para definir a providência."),
-                        )
-                        st.write(
-                            "**Destino sugerido:**",
-                            item.get("destino_sugerido", "Confirmar competência no SEI-RN."),
-                        )
-                        st.caption(
-                            "Sugestões automatizadas não confirmam competência, prazo "
-                            "ou autorização para tramitar."
-                        )
+                        st.write("**Providência sugerida:**", item.get("proxima_acao", "Revisar os autos para definir a providência."))
+                        st.write("**Destino sugerido:**", item.get("destino_sugerido", "Confirmar competência no SEI-RN."))
+                        st.caption("Sugestões automatizadas não confirmam competência, prazo ou autorização para tramitar.")
                         if item.get("falhas_leitura"):
                             st.warning("Lacunas: " + "; ".join(item["falhas_leitura"]))
                         if item.get("numero_processo"):
                             analise_item = item.get("analise")
                             if isinstance(analise_item, dict):
                                 analise_item = dict(analise_item)
-                                analise_item.setdefault(
-                                    "escopo_leitura",
-                                    item.get("escopo_leitura") or {},
-                                )
+                                analise_item.setdefault("escopo_leitura", item.get("escopo_leitura") or {})
                             st.button(
                                 f"{item['numero_processo']} · Abrir análise completa",
                                 key=f"abrir_analise_lote_{item.get('id_procedimento')}",
@@ -2449,11 +2202,7 @@ elif menu == "1. Análise de processo":
                     if str(item.get("numero_processo") or "").strip()
                 ))
                 if numeros_indexados:
-                    numero_indexado = st.selectbox(
-                        "Número do processo",
-                        numeros_indexados,
-                        key="selecionar_processo_indexado",
-                    )
+                    numero_indexado = st.selectbox("Número do processo", numeros_indexados, key="selecionar_processo_indexado")
                     st.button(
                         numero_indexado,
                         key="abrir_processo_indexado",
@@ -2542,7 +2291,6 @@ elif menu == "1. Análise de processo":
         else:
             st.info("Nenhum processo salvo ainda no banco. Cole um texto ou envie um PDF para começar!")
 
-    # Botão de Execução de Análise
     st.markdown("---")
     col_btn, col_chk_ia = st.columns([3, 1])
     with col_chk_ia:
@@ -2571,9 +2319,6 @@ elif menu == "1. Análise de processo":
                 st.success("✅ Análise concluída com sucesso!")
                 st.rerun()
 
-    # ==============================================================================
-    # RESULTADO DA ANÁLISE E PAINEL DE AÇÕES
-    # ==============================================================================
     if st.session_state.get("resultado_analise"):
         res = st.session_state["resultado_analise"]
         orientacao = res["orientacao"]
@@ -2582,7 +2327,6 @@ elif menu == "1. Análise de processo":
 
         st.markdown("## 📊 Diagnóstico e Solução do Processo")
 
-        # 1. Card de Identificação e Metadados
         procs_rel = orientacao.get("processos_relacionados") or local.get("processos_relacionados") or []
         docs_aprov = orientacao.get("documentos_em_processos_relacionados") or local.get("documentos_em_processos_relacionados") or []
 
@@ -2619,14 +2363,12 @@ elif menu == "1. Análise de processo":
             chave=f"analise_{num_proc}",
         )
 
-        # 2. Métricas Rápidas
         col_m1, col_m2, col_m3, col_m4 = st.columns(4)
         col_m1.metric("Tipo Identificado", orientacao["tipo_processo"])
         col_m2.metric("Contratos / Aditivos", len(local["contratos"]) + len(local["aditivos"]))
         col_m3.metric("Empenhos / NFs", f"{len(local['empenhos'])} NE / {len(local['notas_fiscais'])} NF")
         col_m4.metric("Docs SEI Mapeados", len(local["ids_documentos"]))
 
-        # 3. Sugestões de próximos passos
         st.markdown("### 🎯 Escolha a Próxima Ação a Ser Efetuada")
         st.caption(
             "Sugestões de próximos passos com base no texto disponível; "
@@ -2701,17 +2443,12 @@ elif menu == "1. Análise de processo":
                     alt="Fluxos provisórios de processos em andamento da unidade",
                 )
             for etapa in fluxo_historico.get("etapas") or []:
-                st.markdown(
-                    f"**Etapa {etapa['ordem']} — destino sugerido:** {etapa['destino']}"
-                )
+                st.markdown(f"**Etapa {etapa['ordem']} — destino sugerido:** {etapa['destino']}")
                 st.write("**Lógica:**", etapa["logica"])
                 st.write("**Pedido sugerido para o despacho:**", etapa["pedido"])
                 st.write(
                     "**Responsável nominal:**",
-                    etapa.get(
-                        "responsavel_nominal",
-                        "Não identificado automaticamente; confirmar no cadastro vigente do SEI.",
-                    ),
+                    etapa.get("responsavel_nominal", "Não identificado automaticamente; confirmar no cadastro vigente do SEI."),
                 )
                 st.caption(etapa["referencia"])
                 st.text_area(
@@ -2724,7 +2461,6 @@ elif menu == "1. Análise de processo":
         opcoes = orientacao["opcoes_acoes"]
         nomes_opcoes = [f"{o['titulo']} ({o['urgencia']})" for o in opcoes]
 
-        # Mapeia índice da opção selecionada
         idx_selecionado = 0
         if st.session_state.get("opcao_acao_selecionada"):
             for i, o in enumerate(opcoes):
@@ -2743,7 +2479,6 @@ elif menu == "1. Análise de processo":
         acao_atual = opcoes[escolha_idx]
         st.session_state["opcao_acao_selecionada"] = acao_atual["id"]
 
-        # Card de Detalhes da Ação Escolhida
         alerta = calcular_alerta_visual(acao_atual["urgencia"])
         st.markdown(f"""
         <div class="box-tramitacao">
@@ -2761,21 +2496,16 @@ elif menu == "1. Análise de processo":
         </div>
         """, unsafe_allow_html=True)
 
-        # 4. Minuta Adaptada Pronta para Copiar e Colar
         st.markdown("### ✍️ Minuta Pronta para o SEI-RN")
         st.caption("Texto sucinto, com todos os requisitos legais essenciais e identificação dos IDs para colar diretamente no editor do SEI:")
 
-        # Gera o texto da minuta com os dados do processo
         minuta_dict = gerar_minuta_customizada(
             id_modelo=acao_atual["modelo_id"],
             dados_processo=local,
-            campos_extras={
-                "unidade_destino": acao_atual["unidade_destino"],
-            },
+            campos_extras={"unidade_destino": acao_atual["unidade_destino"]},
         )
         texto_minuta = minuta_dict["texto_minuta"]
 
-        # Editor de visualização da minuta
         texto_editado = st.text_area(
             "Conteúdo da Minuta (adaptável):",
             value=texto_minuta,
@@ -2814,7 +2544,6 @@ elif menu == "1. Análise de processo":
                 width="stretch",
             )
 
-        # 5. Checklist de Normas SEI e Leis 14.133 / 8.666
         with st.expander("Pontos para conferência da instrução", expanded=False):
             st.caption(
                 f"Regime identificado: {orientacao['regime_legal']}. "
@@ -2822,11 +2551,7 @@ elif menu == "1. Análise de processo":
                 "marque apenas após conferir os autos e as regras aplicáveis."
             )
             for idx, item in enumerate(local.get("checklist", [])):
-                st.checkbox(
-                    item["item"],
-                    value=False,
-                    key=f"chk_{num_proc}_{idx}",
-                )
+                st.checkbox(item["item"], value=False, key=f"chk_{num_proc}_{idx}")
 
 
 # ==============================================================================
@@ -2843,9 +2568,7 @@ elif menu == "2. Processos e histórico":
     </div>
     """, unsafe_allow_html=True)
 
-    aba_atribuidos, aba_historico = st.tabs(
-        ["Atribuídos a mim (SEI)", "Histórico de análises"]
-    )
+    aba_atribuidos, aba_historico = st.tabs(["Atribuídos a mim (SEI)", "Histórico de análises"])
 
     with aba_atribuidos:
         robo_processos = get_robo()
@@ -2857,10 +2580,7 @@ elif menu == "2. Processos e histórico":
             if login_confirmado:
                 st.session_state["sei_login_confirmado"] = True
         if conectado_processos and login_confirmado:
-            status_leitura_atribuidos = _agendar_leitura_atribuidos_automatica(
-                robo_processos,
-                status_leitura_atribuidos,
-            )
+            status_leitura_atribuidos = _agendar_leitura_atribuidos_automatica(robo_processos, status_leitura_atribuidos)
         col_status, col_limite, col_acao = st.columns([2, 1, 2])
         with col_status:
             if conectado_processos:
@@ -2870,58 +2590,31 @@ elif menu == "2. Processos e histórico":
                 elif not login_confirmado:
                     st.info("Aguardando autenticação no SEI para iniciar a leitura completa.")
             elif st.session_state.get("sei_navegador_erro"):
-                st.error(
-                    "Não foi possível iniciar o Chrome do SEI: "
-                    f"{st.session_state['sei_navegador_erro']}"
-                )
+                st.error("Não foi possível iniciar o Chrome do SEI: " + st.session_state["sei_navegador_erro"])
             else:
-                st.info(
-                    "A janela do SEI será iniciada automaticamente; a leitura começa "
-                    "após a autenticação no portal."
-                )
+                st.info("A janela do SEI será iniciada automaticamente; a leitura começa após a autenticação no portal.")
         with col_limite:
-            ler_todos_atribuidos = st.checkbox(
-                "Ler todos os processos encontrados",
-                value=True,
-                key="ler_todos_atribuidos",
-            )
+            ler_todos_atribuidos = st.checkbox("Ler todos os processos encontrados", value=True, key="ler_todos_atribuidos")
             limite_atribuidos = st.number_input(
-                "Limite manual",
-                min_value=1,
-                max_value=100,
-                value=15,
-                step=1,
-                key="limite_processos_atribuidos",
-                disabled=ler_todos_atribuidos,
+                "Limite manual", min_value=1, max_value=100, value=15, step=1,
+                key="limite_processos_atribuidos", disabled=ler_todos_atribuidos,
             )
         with col_acao:
             if st.button(
                 "Ler processos atribuídos",
                 type="primary",
                 width="stretch",
-                disabled=(
-                    not conectado_processos
-                    or not login_confirmado
-                    or robo_processos.tarefa_background_ativa()
-                ),
+                disabled=(not conectado_processos or not login_confirmado or robo_processos.tarefa_background_ativa()),
                 key="ler_processos_atribuidos",
             ):
                 status_atribuidos = robo_processos.iniciar_leitura_atribuidos_background(
-                    limite=(
-                        None
-                        if ler_todos_atribuidos
-                        else int(limite_atribuidos)
-                    ),
+                    limite=None if ler_todos_atribuidos else int(limite_atribuidos),
                     permitir_ia_externa=st.session_state["permitir_ia_externa"],
                     pesquisar_fontes_oficiais=st.session_state["pesquisar_fontes_oficiais"],
                 )
                 if status_atribuidos.get("tipo") == "ATRIBUIDOS":
-                    st.session_state["processos_atribuidos_tarefa_id"] = (
-                        status_atribuidos["id"]
-                    )
-                    st.session_state["processos_atribuidos_ultima_leitura"] = (
-                        time.monotonic()
-                    )
+                    st.session_state["processos_atribuidos_tarefa_id"] = status_atribuidos["id"]
+                    st.session_state["processos_atribuidos_ultima_leitura"] = time.monotonic()
                     st.info("Leitura dos processos atribuídos iniciada em segundo plano.")
                 else:
                     st.warning("Outra leitura SEI está em andamento. Aguarde sua conclusão.")
@@ -2937,45 +2630,22 @@ elif menu == "2. Processos e histórico":
         processos_atribuidos = st.session_state["processos_atribuidos_resultado"]
         if processos_atribuidos:
             tipos_atribuidos = [
-                str(
-                    (processo.get("orientacao") or {}).get("tipo_processo")
-                    or (processo.get("local") or {}).get("tipo_processo")
-                    or "GERAL"
-                ).upper()
+                str((processo.get("orientacao") or {}).get("tipo_processo")
+                    or (processo.get("local") or {}).get("tipo_processo") or "GERAL").upper()
                 for processo in processos_atribuidos
             ]
             urgencias_atribuidas = [
-                str(
-                    (processo.get("orientacao") or {}).get("urgencia")
-                    or (processo.get("ia") or {}).get("urgencia")
-                    or "NÃO INFORMADA"
-                ).upper()
+                str((processo.get("orientacao") or {}).get("urgencia")
+                    or (processo.get("ia") or {}).get("urgencia") or "NÃO INFORMADA").upper()
                 for processo in processos_atribuidos
             ]
-            total_urgentes = sum(
-                urgencia in {"ALTA", "URGENTE", "CRÍTICA", "CRITICA"}
-                for urgencia in urgencias_atribuidas
-            )
-            total_medicoes_obras = sum(
-                tipo in {"MEDICAO", "OBRA", "PAGAMENTO"}
-                for tipo in tipos_atribuidos
-            )
+            total_urgentes = sum(u in {"ALTA", "URGENTE", "CRÍTICA", "CRITICA"} for u in urgencias_atribuidas)
+            total_medicoes_obras = sum(t in {"MEDICAO", "OBRA", "PAGAMENTO"} for t in tipos_atribuidos)
             metrica_processos, metrica_urgentes, metrica_medicoes = st.columns(3)
-            metrica_processos.metric(
-                "Processos lidos nesta sessão",
-                len(processos_atribuidos),
-                border=True,
-            )
-            metrica_urgentes.metric(
-                "Urgência alta indicada",
-                total_urgentes,
-                border=True,
-            )
-            metrica_medicoes.metric(
-                "Processos de obras, medições ou pagamentos",
-                total_medicoes_obras,
-                border=True,
-            )
+            metrica_processos.metric("Processos lidos nesta sessão", len(processos_atribuidos), border=True)
+            metrica_urgentes.metric("Urgência alta indicada", total_urgentes, border=True)
+            metrica_medicoes.metric("Processos de obras, medições ou pagamentos", total_medicoes_obras, border=True)
+
             linhas_atribuidos = []
             for processo in processos_atribuidos:
                 orientacao_processo = processo.get("orientacao") or {}
@@ -2983,8 +2653,7 @@ elif menu == "2. Processos e histórico":
                 ia_processo = processo.get("ia") or {}
                 urgencia_processo = str(
                     orientacao_processo.get("urgencia")
-                    or ia_processo.get("urgencia")
-                    or "Não informada"
+                    or ia_processo.get("urgencia") or "Não informada"
                 ).upper()
                 linhas_atribuidos.append({
                     "Processo SEI": processo.get("numero") or "Não identificado",
@@ -2995,11 +2664,7 @@ elif menu == "2. Processos e histórico":
                     "Documento sugerido": orientacao_processo.get("tipo_documento_sei") or "A confirmar",
                     "Destino sugerido": orientacao_processo.get("unidade_destino") or "A confirmar no SEI",
                 })
-            st.dataframe(
-                linhas_atribuidos,
-                hide_index=True,
-                alt="Resumo dos processos atribuídos lidos nesta sessão",
-            )
+            st.dataframe(linhas_atribuidos, hide_index=True, alt="Resumo dos processos atribuídos lidos nesta sessão")
 
             for indice, processo in enumerate(processos_atribuidos):
                 numero_atribuido = processo.get("numero") or f"processo_{indice}"
@@ -3010,17 +2675,12 @@ elif menu == "2. Processos e histórico":
                 resumo_processo = ia_processo.get("resumo") or "Resumo não disponível."
                 urgencia_processo = str(
                     orientacao_processo.get("urgencia")
-                    or ia_processo.get("urgencia")
-                    or "Não informada"
+                    or ia_processo.get("urgencia") or "Não informada"
                 ).upper()
                 solucao_ia = ia_processo.get("proximos_passos") or ""
                 pendencias_ia = ia_processo.get("pendencias") or ""
                 riscos_ia = ia_processo.get("riscos") or ""
-                minuta_processo = (
-                    orientacao_processo.get("minuta_padrao")
-                    or processo.get("minuta_gerada")
-                    or ""
-                )
+                minuta_processo = orientacao_processo.get("minuta_padrao") or processo.get("minuta_gerada") or ""
 
                 with st.expander(
                     f"{numero_atribuido} · "
@@ -3029,39 +2689,25 @@ elif menu == "2. Processos e histórico":
                 ):
                     if urgencia_processo in {"ALTA", "URGENTE", "CRÍTICA", "CRITICA"}:
                         st.warning("Urgência alta indicada automaticamente; confirme prazos e fatos nos autos.")
-                    elif urgencia_processo == "MÉDIA" or urgencia_processo == "MEDIA":
+                    elif urgencia_processo in {"MÉDIA", "MEDIA"}:
                         st.info("Urgência média indicada automaticamente; confirme os prazos nos autos.")
                     st.markdown("**Resumo para triagem**")
                     st.text(resumo_processo)
                     st.markdown("**Solução sugerida pela IA**")
-                    st.text(
-                        solucao_ia
-                        or acao_recomendada.get("descricao")
-                        or "A IA não gerou uma sugestão; confira os autos manualmente."
-                    )
+                    st.text(solucao_ia or acao_recomendada.get("descricao") or "A IA não gerou uma sugestão; confira os autos manualmente.")
                     if pendencias_ia:
                         st.write("**Pendências apontadas pela IA:**", pendencias_ia)
                         st.warning(f"Pendência para conferência: {pendencias_ia}")
                     if riscos_ia:
                         st.write("**Riscos para conferência:**", riscos_ia)
+                    st.write("**Ação sugerida pelo orientador local:**", acao_recomendada.get("titulo") or "Revisar as peças e identificar a providência cabível.")
+                    st.caption("A resposta da IA é apoio à triagem, não decisão administrativa nem parecer jurídico.")
                     st.write(
-                        "**Ação sugerida pelo orientador local:**",
-                        acao_recomendada.get("titulo") or "Revisar as peças e identificar a providência cabível.",
-                    )
-                    st.caption(
-                        "A resposta da IA é apoio à triagem, não decisão administrativa nem parecer jurídico."
-                    )
-                    st.write(
-                        "**Documento:**",
-                        orientacao_processo.get("tipo_documento_sei") or "A confirmar",
-                        "| **Destino:**",
-                        orientacao_processo.get("unidade_destino") or "A confirmar no SEI",
+                        "**Documento:**", orientacao_processo.get("tipo_documento_sei") or "A confirmar",
+                        "| **Destino:**", orientacao_processo.get("unidade_destino") or "A confirmar no SEI",
                     )
                     st.markdown("**Referências extraídas para conferência**")
-                    st.caption(
-                        "A presença de um número ou valor no texto não confirma medição, "
-                        "recebimento, liquidação ou pagamento."
-                    )
+                    st.caption("A presença de um número ou valor no texto não confirma medição, recebimento, liquidação ou pagamento.")
                     st.table({
                         "Contrato(s)": ", ".join(dados_processo.get("contratos") or []) or "Não identificado",
                         "Medição(ões)": ", ".join(dados_processo.get("medicoes") or []) or "Não identificada",
@@ -3085,37 +2731,19 @@ elif menu == "2. Processos e histórico":
                         help="Abre a análise deste processo.",
                     )
         else:
-            st.info(
-                "A leitura completa começa após a autenticação no SEI. Os resultados "
-                "serão apresentados separadamente para cada número de processo."
-            )
+            st.info("A leitura completa começa após a autenticação no SEI. Os resultados serão apresentados separadamente para cada número de processo.")
 
     with aba_historico:
         c_busca, c_filtro_org = st.columns([3, 1])
         with c_busca:
-            termo_busca = st.text_input(
-                "Buscar por número, assunto, contrato ou empenho",
-                placeholder="Ex.: processo, material hospitalar, contrato...",
-                key="busca_historico_processos",
-            )
+            termo_busca = st.text_input("Buscar por número, assunto, contrato ou empenho", placeholder="Ex.: processo, material hospitalar, contrato...", key="busca_historico_processos")
         with c_filtro_org:
-            filtro_org = st.selectbox(
-                "Órgão",
-                ["Todos", "SEAD-RN", "SESAP-RN"],
-                key="filtro_orgao_historico",
-            )
+            filtro_org = st.selectbox("Órgão", ["Todos", "SEAD-RN", "SESAP-RN"], key="filtro_orgao_historico")
 
-        processos_encontrados = buscar_processos(
-            termo=termo_busca,
-            filtro_orgao=filtro_org,
-            limite=100,
-        )
+        processos_encontrados = buscar_processos(termo=termo_busca, filtro_orgao=filtro_org, limite=100)
 
         if not processos_encontrados:
-            st.info(
-                "Nenhum processo localizado. Analise um processo ou consulte os "
-                "atribuídos a você na primeira aba."
-            )
+            st.info("Nenhum processo localizado. Analise um processo ou consulte os atribuídos a você na primeira aba.")
         else:
             st.caption(f"{len(processos_encontrados)} processo(s) no histórico")
             for p in processos_encontrados:
@@ -3152,9 +2780,7 @@ elif menu == "3. Medições e pagamentos":
         st.info(f"Contexto ativo: Processo SEI {contexto_medicao['numero']} — dados da última leitura SEI.")
     processos_medicao_lidos = []
     processos_medicao_analises = []
-    processos_para_medicao = list(
-        st.session_state.get("processos_atribuidos_resultado") or []
-    )
+    processos_para_medicao = list(st.session_state.get("processos_atribuidos_resultado") or [])
     if contexto_medicao.get("numero") and contexto_medicao.get("resultado"):
         processos_para_medicao.append({
             "numero": contexto_medicao["numero"],
@@ -3166,11 +2792,7 @@ elif menu == "3. Medições e pagamentos":
     for processo_lido in processos_para_medicao:
         dados_lidos = processo_lido.get("local") or {}
         orientacao_lida = processo_lido.get("orientacao") or {}
-        tipo_lido = str(
-            orientacao_lida.get("tipo_processo")
-            or dados_lidos.get("tipo_processo")
-            or ""
-        ).upper()
+        tipo_lido = str(orientacao_lida.get("tipo_processo") or dados_lidos.get("tipo_processo") or "").upper()
         campos_medicao = (
             dados_lidos.get("medicoes")
             or dados_lidos.get("contratos")
@@ -3179,9 +2801,7 @@ elif menu == "3. Medições e pagamentos":
             or dados_lidos.get("ordens_bancarias")
             or dados_lidos.get("valores")
         )
-        if not campos_medicao and not any(
-            termo in tipo_lido for termo in ("OBRA", "MEDICAO", "PAGAMENTO")
-        ):
+        if not campos_medicao and not any(termo in tipo_lido for termo in ("OBRA", "MEDICAO", "PAGAMENTO")):
             continue
         numero_lido = str(processo_lido.get("numero") or "").strip()
         if numero_lido in numeros_medicao_vistos:
@@ -3199,58 +2819,33 @@ elif menu == "3. Medições e pagamentos":
             "Ordem(ns) bancária(s)": ", ".join(dados_lidos.get("ordens_bancarias") or []) or "Não identificada",
         })
         if numero_lido:
-            processos_medicao_analises.append({
-                "numero": numero_lido,
-                "analise": processo_lido,
-            })
+            processos_medicao_analises.append({"numero": numero_lido, "analise": processo_lido})
+
     if processos_medicao_lidos:
         st.subheader("Dados extraídos dos processos SEI lidos")
-        st.caption(
-            "Informações citadas nos documentos, ainda não equivalentes a atesto, "
-            "liquidação ou pagamento confirmado."
-        )
-        st.dataframe(
-            processos_medicao_lidos,
-            hide_index=True,
-            alt="Dados de obras, medições e pagamentos extraídos dos processos lidos",
-        )
+        st.caption("Informações citadas nos documentos, ainda não equivalentes a atesto, liquidação ou pagamento confirmado.")
+        st.dataframe(processos_medicao_lidos, hide_index=True, alt="Dados de obras, medições e pagamentos extraídos dos processos lidos")
         st.markdown("#### Abrir análise por processo")
         for indice_medicao, processo_medicao_card in enumerate(processos_medicao_analises):
             numero_medicao_card = processo_medicao_card["numero"]
             analise_medicao_card = processo_medicao_card["analise"]
             ia_medicao_card = analise_medicao_card.get("ia") or {}
             with st.container(border=True):
-                st.write(
-                    f"**{numero_medicao_card}** · "
-                    f"{ia_medicao_card.get('tema') or 'Tema não identificado'}"
-                )
-                st.caption(
-                    ia_medicao_card.get("resumo")
-                    or "Resumo não disponível; confira os documentos do processo."
-                )
+                st.write(f"**{numero_medicao_card}** · {ia_medicao_card.get('tema') or 'Tema não identificado'}")
+                st.caption(ia_medicao_card.get("resumo") or "Resumo não disponível; confira os documentos do processo.")
                 st.button(
                     numero_medicao_card,
-                    key=(
-                        f"abrir_analise_medicao_{indice_medicao}_"
-                        f"{_chave_processo_sei(numero_medicao_card)}"
-                    ),
+                    key=f"abrir_analise_medicao_{indice_medicao}_{_chave_processo_sei(numero_medicao_card)}",
                     on_click=_abrir_processo_no_analisador,
                     args=(numero_medicao_card, analise_medicao_card),
                     help="Abre a análise correspondente a este processo.",
                 )
-    st.caption(
-        "Ficha por medição e contrato: registre valores, documentos fiscais, pagamento, "
-        "vigência, fiscais e contatos. Dados não localizados permanecem como não informados."
-    )
-    st.caption(
-        "O status cadastrado é informativo; confirme liquidação e quitação nos documentos "
-        "oficiais do processo e no sistema financeiro."
-    )
+
+    st.caption("Ficha por medição e contrato: registre valores, documentos fiscais, pagamento, vigência, fiscais e contatos. Dados não localizados permanecem como não informados.")
+    st.caption("O status cadastrado é informativo; confirme liquidação e quitação nos documentos oficiais do processo e no sistema financeiro.")
 
     with st.expander("Cadastrar ou atualizar dados", expanded=False):
-        cadastros_medicao = st.tabs(
-            ["Medição", "Pagamento", "Contrato", "Fiscal", "Contato da empresa"]
-        )
+        cadastros_medicao = st.tabs(["Medição", "Pagamento", "Contrato", "Fiscal", "Contato da empresa"])
         with cadastros_medicao[0]:
             contexto_medicao_ativa = st.session_state.get("contexto_processo_compartilhado") or {}
             dados_medicao_ativa = contexto_medicao_ativa.get("local") or {}
@@ -3268,21 +2863,14 @@ elif menu == "3. Medições e pagamentos":
                 processo_novo = st.text_input("Processo SEI", key="cad_med_processo", value=numero_medicao_ativa)
                 contrato_novo = st.text_input("Número do contrato", key="cad_med_contrato", value=contrato_medicao_ativa)
                 medida_col1, medida_col2 = st.columns(2)
-                numero_medicao_novo = medida_col1.number_input(
-                    "Número da medição", min_value=1, step=1, value=numero_medicao_inicial
-                )
-                data_medicao_nova = medida_col2.text_input(
-                    "Data da medição (DD/MM/AAAA)"
-                )
+                numero_medicao_novo = medida_col1.number_input("Número da medição", min_value=1, step=1, value=numero_medicao_inicial)
+                data_medicao_nova = medida_col2.text_input("Data da medição (DD/MM/AAAA)")
                 valor_col1, valor_col2 = st.columns(2)
                 valor_medicao_novo = valor_col1.text_input("Valor da medição", value=valor_medicao_ativo)
                 empresa_nova = valor_col2.text_input("Empresa")
                 empresa_col1, empresa_col2 = st.columns(2)
                 cnpj_novo = empresa_col1.text_input("CNPJ")
-                status_medicao_novo = empresa_col2.selectbox(
-                    "Status do pagamento",
-                    ["PENDENTE", "LIQUIDADO", "PAGO", "NÃO INFORMADO"],
-                )
+                status_medicao_novo = empresa_col2.selectbox("Status do pagamento", ["PENDENTE", "LIQUIDADO", "PAGO", "NÃO INFORMADO"])
                 docs_col1, docs_col2, docs_col3 = st.columns(3)
                 nf_nova = docs_col1.text_input("Nota fiscal")
                 empenho_novo = docs_col2.text_input("Empenho")
@@ -3311,12 +2899,8 @@ elif menu == "3. Medições e pagamentos":
                 st.subheader("Evento de pagamento")
                 pg_processo = st.text_input("Processo SEI", key="cad_pg_processo")
                 pg_col_contrato, pg_col_medicao = st.columns(2)
-                pg_contrato = pg_col_contrato.text_input(
-                    "Número do contrato", key="cad_pg_contrato"
-                )
-                pg_medicao = pg_col_medicao.text_input(
-                    "Número da medição", key="cad_pg_medicao"
-                )
+                pg_contrato = pg_col_contrato.text_input("Número do contrato", key="cad_pg_contrato")
+                pg_medicao = pg_col_medicao.text_input("Número da medição", key="cad_pg_medicao")
                 pg_col1, pg_col2 = st.columns(2)
                 pg_empenho = pg_col1.text_input("Empenho", key="cad_pg_empenho")
                 pg_nf = pg_col2.text_input("Nota fiscal", key="cad_pg_nf")
@@ -3325,18 +2909,12 @@ elif menu == "3. Medições e pagamentos":
                 pg_data = pg_col4.text_input("Data do pagamento (DD/MM/AAAA)")
                 pg_col5, pg_col6 = st.columns(2)
                 pg_valor = pg_col5.text_input("Valor pago/liquidado")
-                pg_status = pg_col6.selectbox(
-                    "Situação", ["PENDENTE", "LIQUIDADO", "PAGO"]
-                )
+                pg_status = pg_col6.selectbox("Situação", ["PENDENTE", "LIQUIDADO", "PAGO"])
                 salvar_evento_pagamento = st.form_submit_button("Salvar evento")
                 if salvar_evento_pagamento:
-                    if not all(
-                        (pg_processo.strip(), pg_contrato.strip(), pg_medicao.strip())
-                    ):
+                    if not all((pg_processo.strip(), pg_contrato.strip(), pg_medicao.strip())):
                         st.error("Informe processo, contrato e número da medição.")
-                    elif not any(
-                        (pg_empenho.strip(), pg_nf.strip(), pg_ob.strip(), pg_data.strip())
-                    ):
+                    elif not any((pg_empenho.strip(), pg_nf.strip(), pg_ob.strip(), pg_data.strip())):
                         st.error("Informe empenho, nota fiscal, ordem bancária ou data.")
                     else:
                         salvar_pagamento(
@@ -3394,9 +2972,7 @@ elif menu == "3. Medições e pagamentos":
                 fiscal_data = st.text_input("Data da designação (DD/MM/AAAA)")
                 salvar_dados_fiscal = st.form_submit_button("Salvar fiscal")
                 if salvar_dados_fiscal:
-                    if not all(
-                        (fiscal_processo.strip(), fiscal_contrato.strip(), fiscal_nome.strip())
-                    ):
+                    if not all((fiscal_processo.strip(), fiscal_contrato.strip(), fiscal_nome.strip())):
                         st.error("Informe processo, contrato e nome do fiscal.")
                     else:
                         salvar_fiscal(
@@ -3427,9 +3003,7 @@ elif menu == "3. Medições e pagamentos":
                 contato_telefone = contato_col2.text_input("Telefone")
                 salvar_dados_contato = st.form_submit_button("Salvar contato")
                 if salvar_dados_contato:
-                    if not all(
-                        (contato_processo.strip(), contato_nome.strip(), contato_cnpj.strip())
-                    ):
+                    if not all((contato_processo.strip(), contato_nome.strip(), contato_cnpj.strip())):
                         st.error("Informe processo, CNPJ e nome do contato.")
                     else:
                         salvar_contato(
@@ -3445,10 +3019,7 @@ elif menu == "3. Medições e pagamentos":
     with filtro_col1:
         contexto_filtro_medicao = st.session_state.get("contexto_processo_compartilhado") or {}
         processo_filtro_inicial = str(contexto_filtro_medicao.get("numero") or "")
-        filtro_processo_medicao = st.text_input(
-            "Filtrar por processo SEI",
-            value=processo_filtro_inicial,
-        )
+        filtro_processo_medicao = st.text_input("Filtrar por processo SEI", value=processo_filtro_inicial)
     with filtro_col2:
         filtro_contrato_medicao = st.text_input("Filtrar por contrato")
 
@@ -3486,11 +3057,7 @@ elif menu == "3. Medições e pagamentos":
             }
             for registro in registros_medicao
         ]
-        st.dataframe(
-            linhas_medicao,
-            hide_index=True,
-            alt="Medições, contratos e dados de pagamento registrados",
-        )
+        st.dataframe(linhas_medicao, hide_index=True, alt="Medições, contratos e dados de pagamento registrados")
 
         opcoes_registros = list(range(len(registros_medicao)))
         registro_idx = st.selectbox(
@@ -3505,9 +3072,7 @@ elif menu == "3. Medições e pagamentos":
         registro = registros_medicao[registro_idx]
 
         with st.container(border=True):
-            st.subheader(
-                f"Processo {registro.get('numero_processo') or 'não informado'}"
-            )
+            st.subheader(f"Processo {registro.get('numero_processo') or 'não informado'}")
             st.write(
                 f"**Medição:** {registro.get('numero_medicao') or 'Não identificada'}"
                 f" · **Contrato:** {registro.get('contrato') or 'Não identificado'}"
@@ -3531,33 +3096,20 @@ elif menu == "3. Medições e pagamentos":
         )
         contrato_confirmado = bool(numero_contrato_medicao and len(dados_contratos) == 1)
         if not numero_contrato_medicao and len(dados_contratos) > 1:
-            st.warning(
-                "Há mais de um contrato neste processo e a medição não informa qual deles; "
-                "não é seguro atribuir vigência ou fiscais a esta medição."
-            )
+            st.warning("Há mais de um contrato neste processo e a medição não informa qual deles; não é seguro atribuir vigência ou fiscais a esta medição.")
             st.dataframe(
-                [
-                    {
-                        "Contrato": item.get("contrato") or "Não identificado",
-                        "Empresa": item.get("empresa") or "Não informada",
-                        "Vigência": item.get("vigencia") or "Não informada",
-                        "Situação": item.get("situacao") or "Não informada",
-                    }
-                    for item in dados_contratos
-                ],
+                [{"Contrato": item.get("contrato") or "Não identificado",
+                  "Empresa": item.get("empresa") or "Não informada",
+                  "Vigência": item.get("vigencia") or "Não informada",
+                  "Situação": item.get("situacao") or "Não informada"}
+                 for item in dados_contratos],
                 hide_index=True,
                 alt="Contratos encontrados no processo sem vínculo confirmado com esta medição",
             )
         elif not numero_contrato_medicao and len(dados_contratos) == 1:
-            st.info(
-                "Há um contrato cadastrado neste processo, mas a medição não informa seu número; "
-                "os dados abaixo não serão atribuídos automaticamente a ela."
-            )
+            st.info("Há um contrato cadastrado neste processo, mas a medição não informa seu número; os dados abaixo não serão atribuídos automaticamente a ela.")
         elif numero_contrato_medicao and len(dados_contratos) > 1:
-            st.warning(
-                "Existem cadastros duplicados para este processo/contrato; "
-                "confirme os dados antes de utilizá-los."
-            )
+            st.warning("Existem cadastros duplicados para este processo/contrato; confirme os dados antes de utilizá-los.")
         elif numero_contrato_medicao and not dados_contratos:
             st.info("Não há cadastro de vigência/situação para este contrato.")
 
@@ -3579,10 +3131,7 @@ elif menu == "3. Medições e pagamentos":
                     width="stretch",
                 )
                 if dados_contrato.get("fiscal"):
-                    st.caption(
-                        "Fiscal informado no cadastro do contrato: "
-                        f"{dados_contrato['fiscal']}"
-                    )
+                    st.caption(f"Fiscal informado no cadastro do contrato: {dados_contrato['fiscal']}")
             elif len(dados_contratos) == 1:
                 contrato_possivel = dados_contratos[0]
                 st.table(
@@ -3604,23 +3153,18 @@ elif menu == "3. Medições e pagamentos":
             )
             if fiscais_medicao:
                 st.markdown(
-                    "**Fiscais cadastrados**"
-                    if numero_contrato_medicao
+                    "**Fiscais cadastrados**" if numero_contrato_medicao
                     else "**Fiscais do processo (vínculo com esta medição não confirmado)**"
                 )
                 st.dataframe(
-                    [
-                        {
-                            "Contrato": fiscal.get("contrato") or "Não identificado",
-                            "Nome": fiscal.get("nome") or "Não informado",
-                            "Tipo": fiscal.get("tipo_fiscal") or "Não informado",
-                            "Matrícula": fiscal.get("matricula") or "Não informada",
-                            "Setor": fiscal.get("setor") or "Não informado",
-                            "Portaria": fiscal.get("portaria") or "Não informada",
-                            "Designação": fiscal.get("data_designacao") or "Não informada",
-                        }
-                        for fiscal in fiscais_medicao
-                    ],
+                    [{"Contrato": fiscal.get("contrato") or "Não identificado",
+                      "Nome": fiscal.get("nome") or "Não informado",
+                      "Tipo": fiscal.get("tipo_fiscal") or "Não informado",
+                      "Matrícula": fiscal.get("matricula") or "Não informada",
+                      "Setor": fiscal.get("setor") or "Não informado",
+                      "Portaria": fiscal.get("portaria") or "Não informada",
+                      "Designação": fiscal.get("data_designacao") or "Não informada"}
+                     for fiscal in fiscais_medicao],
                     hide_index=True,
                     alt="Fiscais cadastrados no contrato ou no processo",
                 )
@@ -3632,17 +3176,16 @@ elif menu == "3. Medições e pagamentos":
                 cnpj=cnpj_medicao or None,
             )
             if contatos_medicao:
-                st.markdown("**Contatos da empresa**" if cnpj_medicao else "**Contatos cadastrados no processo (empresa não confirmada)**")
+                st.markdown(
+                    "**Contatos da empresa**" if cnpj_medicao
+                    else "**Contatos cadastrados no processo (empresa não confirmada)**"
+                )
                 st.dataframe(
-                    [
-                        {
-                            "Nome": contato.get("nome") or "Não informado",
-                            "E-mail": contato.get("email") or "Não informado",
-                            "Telefone": contato.get("telefone") or "Não informado",
-                            "CNPJ": contato.get("cnpj") or "Não informado",
-                        }
-                        for contato in contatos_medicao
-                    ],
+                    [{"Nome": contato.get("nome") or "Não informado",
+                      "E-mail": contato.get("email") or "Não informado",
+                      "Telefone": contato.get("telefone") or "Não informado",
+                      "CNPJ": contato.get("cnpj") or "Não informado"}
+                     for contato in contatos_medicao],
                     hide_index=True,
                     alt="Contatos cadastrados da empresa ou do processo",
                 )
@@ -3653,9 +3196,7 @@ elif menu == "3. Medições e pagamentos":
         nf_medicao = registro.get("nota_fiscal") or ""
         ob_medicao = registro.get("ordem_bancaria") or ""
         if empenho_medicao or nf_medicao or ob_medicao:
-            vinculo_pagamento_confirmado = bool(
-                numero_contrato_medicao and registro.get("numero_medicao")
-            )
+            vinculo_pagamento_confirmado = bool(numero_contrato_medicao and registro.get("numero_medicao"))
             pagamentos_medicao = listar_pagamentos(
                 numero_processo_medicao,
                 contrato=numero_contrato_medicao or None,
@@ -3672,48 +3213,30 @@ elif menu == "3. Medições e pagamentos":
                     nota_fiscal=nf_medicao or None,
                     ordem_bancaria=ob_medicao or None,
                 )
-            st.subheader(
-                "Histórico de liquidação/pagamento"
-                if vinculo_pagamento_confirmado
-                else "Eventos financeiros coincidentes no processo"
-            )
+            st.subheader("Histórico de liquidação/pagamento" if vinculo_pagamento_confirmado else "Eventos financeiros coincidentes no processo")
             if eventos_candidatos:
-                st.warning(
-                    "Há eventos com os mesmos identificadores financeiros, mas sem vínculo "
-                    "confirmado com o contrato e a medição selecionados."
-                )
+                st.warning("Há eventos com os mesmos identificadores financeiros, mas sem vínculo confirmado com o contrato e a medição selecionados.")
             elif not vinculo_pagamento_confirmado:
-                st.warning(
-                    "A medição não tem contrato/número identificados; qualquer evento "
-                    "exibido abaixo coincide apenas pelos identificadores disponíveis e "
-                    "não está vinculado com segurança a esta medição."
-                )
+                st.warning("A medição não tem contrato/número identificados; qualquer evento exibido abaixo coincide apenas pelos identificadores disponíveis e não está vinculado com segurança a esta medição.")
             eventos_exibidos = pagamentos_medicao or eventos_candidatos
             if eventos_exibidos:
                 st.dataframe(
-                    [
-                        {
-                            "Contrato": pg.get("contrato") or "Não informado",
-                            "Medição": pg.get("numero_medicao") or "Não informada",
-                            "Data do pagamento": pg.get("data_pagamento") or "Não informada",
-                            "Valor": pg.get("valor") or "Não informado",
-                            "Status": pg.get("status") or "Não informado",
-                            "Empenho": pg.get("empenho") or "Não informado",
-                            "Nota fiscal": pg.get("nota_fiscal") or "Não informada",
-                            "Ordem bancária": pg.get("ordem_bancaria") or "Não informada",
-                        }
-                        for pg in eventos_exibidos
-                    ],
+                    [{"Contrato": pg.get("contrato") or "Não informado",
+                      "Medição": pg.get("numero_medicao") or "Não informada",
+                      "Data do pagamento": pg.get("data_pagamento") or "Não informada",
+                      "Valor": pg.get("valor") or "Não informado",
+                      "Status": pg.get("status") or "Não informado",
+                      "Empenho": pg.get("empenho") or "Não informado",
+                      "Nota fiscal": pg.get("nota_fiscal") or "Não informada",
+                      "Ordem bancária": pg.get("ordem_bancaria") or "Não informada"}
+                     for pg in eventos_exibidos],
                     hide_index=True,
                     alt="Eventos financeiros relacionados ou coincidentes com a medição",
                 )
             else:
                 st.info("Não há evento de pagamento correspondente aos identificadores desta medição.")
         else:
-            st.info(
-                "Não é possível vincular um evento de pagamento a esta medição sem empenho, "
-                "nota fiscal ou ordem bancária registrados."
-            )
+            st.info("Não é possível vincular um evento de pagamento a esta medição sem empenho, nota fiscal ou ordem bancária registrados.")
 
         with st.expander("Dados completos do registro"):
             st.json(registro)
@@ -3731,30 +3254,17 @@ elif menu == "3. Medições e pagamentos":
         if texto_processo_medicao:
             with st.expander("Texto do processo que originou o registro"):
                 st.text_area(
-                    "Conteúdo analisado",
-                    value=texto_processo_medicao,
-                    height=300,
-                    disabled=True,
-                    key=f"texto_medicao_{registro.get('id')}",
+                    "Conteúdo analisado", value=texto_processo_medicao, height=300,
+                    disabled=True, key=f"texto_medicao_{registro.get('id')}",
                 )
-                diagnostico_medicao = analisar_medicao(
-                    texto_processo_medicao,
-                    numero_processo_medicao or "",
-                )
+                diagnostico_medicao = analisar_medicao(texto_processo_medicao, numero_processo_medicao or "")
                 st.json(diagnostico_medicao)
-            dados_locais_medicao = extrair_dados_locais(
-                texto_processo_medicao,
-                numero_processo_medicao or "",
-            )
+            dados_locais_medicao = extrair_dados_locais(texto_processo_medicao, numero_processo_medicao or "")
             orientacao_medicao = diagnosticar_e_orientar(dados_locais_medicao)
             _render_dados_de_tramitacao(
                 dados_processo=dados_locais_medicao,
                 orientacao=orientacao_medicao,
-                ia_resultado={
-                    "proximos_passos": (
-                        orientacao_medicao.get("acao_recomendada") or {}
-                    ).get("descricao", "")
-                },
+                ia_resultado={"proximos_passos": (orientacao_medicao.get("acao_recomendada") or {}).get("descricao", "")},
                 chave=f"medicao_{registro.get('id')}",
                 rascunho=orientacao_medicao.get("minuta_padrao", ""),
             )
@@ -3792,36 +3302,25 @@ elif menu == "4. Modelos, minutas e despachos":
         with st.form("form_consulta_precos_comprasgov"):
             tipo_item_preco = st.selectbox(
                 "Catálogo do item",
-                [
-                    "Material (código CATMAT)",
-                    "Material (código PDM)",
-                    "Serviço (código CATSER)",
-                ],
+                ["Material (código CATMAT)", "Material (código PDM)", "Serviço (código CATSER)"],
                 key="tipo_item_preco_comprasgov",
             )
             codigo_item_preco = st.text_input(
-                "Código do item",
-                key="codigo_item_preco_comprasgov",
+                "Código do item", key="codigo_item_preco_comprasgov",
                 placeholder="Informe o código numérico do catálogo",
             )
             coluna_data_inicio, coluna_data_fim = st.columns(2)
             with coluna_data_inicio:
                 data_inicio_preco = st.date_input(
-                    "Data inicial da compra",
-                    value=date.today() - timedelta(days=365),
+                    "Data inicial da compra", value=date.today() - timedelta(days=365),
                     key="data_inicio_preco_comprasgov",
                 )
             with coluna_data_fim:
                 data_fim_preco = st.date_input(
-                    "Data final da compra",
-                    value=date.today(),
+                    "Data final da compra", value=date.today(),
                     key="data_fim_preco_comprasgov",
                 )
-            uf_preco = st.selectbox(
-                "Abrangência por UF",
-                ["RN", "Todas as UFs"],
-                key="uf_preco_comprasgov",
-            )
+            uf_preco = st.selectbox("Abrangência por UF", ["RN", "Todas as UFs"], key="uf_preco_comprasgov")
             consultar_preco = st.form_submit_button("Consultar preços praticados")
 
         if consultar_preco:
@@ -3844,9 +3343,7 @@ elif menu == "4. Modelos, minutas e despachos":
                 st.error(f"Não foi possível concluir a consulta ao Compras.gov.br: {erro}")
             else:
                 st.session_state["consulta_precos_comprasgov"] = consulta_precos
-                st.session_state["relatorio_precos_comprasgov"] = (
-                    montar_relatorio_precos_comprasgov(consulta_precos)
-                )
+                st.session_state["relatorio_precos_comprasgov"] = montar_relatorio_precos_comprasgov(consulta_precos)
 
         consulta_precos_exibicao = st.session_state.get("consulta_precos_comprasgov")
         if consulta_precos_exibicao:
@@ -3863,30 +3360,15 @@ elif menu == "4. Modelos, minutas e despachos":
             registros_preco = consulta_precos_exibicao["registros"]
             if registros_preco:
                 st.dataframe(
-                    [
-                        {
-                            "Data da compra": item.get("dataCompra") or "",
-                            "Órgão": item.get("nomeOrgao") or "",
-                            "Município/UF": " / ".join(
-                                str(item[chave])
-                                for chave in ("municipio", "estado")
-                                if item.get(chave)
-                            ),
-                            "Item": item.get("descricaoItem") or "",
-                            "Unidade": (
-                                item.get("siglaUnidadeFornecimento")
-                                or item.get("siglaUnidadeMedida")
-                                or ""
-                            ),
-                            "Quantidade": item.get("quantidade"),
-                            "Preço unitário": item.get("precoUnitario"),
-                            "Compra / item": (
-                                f"{item.get('idCompra') or '—'} / "
-                                f"{item.get('numeroItemCompra') or '—'}"
-                            ),
-                        }
-                        for item in registros_preco
-                    ],
+                    [{"Data da compra": item.get("dataCompra") or "",
+                      "Órgão": item.get("nomeOrgao") or "",
+                      "Município/UF": " / ".join(str(item[chave]) for chave in ("municipio", "estado") if item.get(chave)),
+                      "Item": item.get("descricaoItem") or "",
+                      "Unidade": item.get("siglaUnidadeFornecimento") or item.get("siglaUnidadeMedida") or "",
+                      "Quantidade": item.get("quantidade"),
+                      "Preço unitário": item.get("precoUnitario"),
+                      "Compra / item": f"{item.get('idCompra') or '—'} / {item.get('numeroItemCompra') or '—'}"}
+                     for item in registros_preco],
                     hide_index=True,
                     alt="Preços praticados retornados pela API Compras.gov.br",
                 )
@@ -3894,8 +3376,7 @@ elif menu == "4. Modelos, minutas e despachos":
                 st.info("A API não retornou registros para os filtros informados.")
             relatorio_precos_editavel = st.text_area(
                 "Relatório para revisar, copiar e juntar ao processo",
-                key="relatorio_precos_comprasgov",
-                height=360,
+                key="relatorio_precos_comprasgov", height=360,
             )
             st.download_button(
                 "Baixar relatório de preços (.txt)",
@@ -3904,22 +3385,16 @@ elif menu == "4. Modelos, minutas e despachos":
                 mime="text/plain",
                 key="baixar_relatorio_precos_comprasgov",
             )
-            st.markdown(
-                f"[Documentação da API Compras.gov.br]({consulta_precos_exibicao['documentacao']})"
-            )
+            st.markdown(f"[Documentação da API Compras.gov.br]({consulta_precos_exibicao['documentacao']})")
 
     with st.expander("Catálogo de tipos documentais disponíveis no SEI", expanded=False):
         st.caption(
             "Nomes transcritos das capturas enviadas. A presença na lista não confirma "
             "permissão, competência da COADI ou vigência do modelo; confira no SEI."
         )
-        filtro_tipo_documento = st.text_input(
-            "Filtrar tipos documentais",
-            key="filtro_catalogo_tipos_sei",
-        )
+        filtro_tipo_documento = st.text_input("Filtrar tipos documentais", key="filtro_catalogo_tipos_sei")
         tipos_filtrados = [
-            tipo
-            for tipo in TIPOS_DOCUMENTAIS_SEI
+            tipo for tipo in TIPOS_DOCUMENTAIS_SEI
             if filtro_tipo_documento.strip().casefold() in tipo.casefold()
         ]
         if not tipos_filtrados:
@@ -3931,64 +3406,45 @@ elif menu == "4. Modelos, minutas e despachos":
                 else 0
             )
             tipo_documento_sei = st.selectbox(
-                "Tipo documental no SEI",
-                tipos_filtrados,
-                index=indice_inicial_tipo,
+                "Tipo documental no SEI", tipos_filtrados, index=indice_inicial_tipo,
                 key="tipo_documento_catalogo_sei",
             )
             tipo_normalizado = tipo_documento_sei.casefold()
             if tipo_normalizado == "externo":
-                st.info(
-                    "Documento Externo é anexado ao processo; não é uma minuta interna "
-                    "para gerar no editor do SEI."
-                )
+                st.info("Documento Externo é anexado ao processo; não é uma minuta interna para gerar no editor do SEI.")
             elif "teste" in tipo_normalizado:
-                st.warning(
-                    "Este item parece ser de teste/homologação. Não use em processo oficial "
-                    "sem confirmar que o tipo ainda está ativo e autorizado."
-                )
+                st.warning("Este item parece ser de teste/homologação. Não use em processo oficial sem confirmar que o tipo ainda está ativo e autorizado.")
             else:
                 st.warning(
                     "O rascunho abaixo é uma estrutura genérica, não o modelo oficial desse tipo. "
                     "Para formulários e modelos próprios, use o documento nativo disponível no SEI."
                 )
-                if st.button(
-                    "Preparar rascunho-base",
-                    key="preparar_rascunho_tipo_sei",
-                ):
+                if st.button("Preparar rascunho-base", key="preparar_rascunho_tipo_sei"):
                     chave_rascunho = f"rascunho_tipo_sei_editor_{tipo_documento_sei}"
-                    st.session_state[chave_rascunho] = (
-                        gerar_rascunho_tipo_documento_sei(
-                            tipo_documento_sei,
-                            (
-                                st.session_state.get("resultado_analise") or {}
-                            ).get("local") or {},
-                        )
+                    st.session_state[chave_rascunho] = gerar_rascunho_tipo_documento_sei(
+                        tipo_documento_sei,
+                        (st.session_state.get("resultado_analise") or {}).get("local") or {},
                     )
                     st.session_state["rascunho_tipo_sei_tipo"] = tipo_documento_sei
 
                 if st.session_state.get("rascunho_tipo_sei_tipo") == tipo_documento_sei:
                     chave_rascunho = f"rascunho_tipo_sei_editor_{tipo_documento_sei}"
                     texto_rascunho_tipo_sei = st.text_area(
-                        "Rascunho para revisar e copiar no SEI",
-                        height=320,
-                        key=chave_rascunho,
-                        persist_state="session",
+                        "Rascunho para revisar e copiar no SEI", height=320,
+                        key=chave_rascunho, persist_state="session",
                     )
                     st.download_button(
                         "Baixar rascunho-base em .txt",
                         data=texto_rascunho_tipo_sei.encode("utf-8"),
                         file_name="rascunho_tipo_documento_sei.txt",
-                        mime="text/plain",
-                        key="baixar_rascunho_tipo_sei",
+                        mime="text/plain", key="baixar_rascunho_tipo_sei",
                     )
 
     st.markdown("### Manual interno do SEI indexado")
     with st.expander("Pesquisar procedimentos e tipos documentais no manual", expanded=False):
         caminho_manual = BASE_DIR / "dados" / "manual_usuario_sei.txt"
         termo_manual = st.text_input(
-            "Termo do manual",
-            key="termo_manual_usuario_sei",
+            "Termo do manual", key="termo_manual_usuario_sei",
             placeholder="Ex.: tramitação, despachos, documentos externos",
         )
         if caminho_manual.exists() and termo_manual.strip():
@@ -4009,14 +3465,10 @@ elif menu == "4. Modelos, minutas e despachos":
 
     st.markdown("### Modelos reais extraídos de processos já lidos no SEI")
     filtro_modelo_real = st.text_input(
-        "Pesquisar despachos ou documentos anteriores",
-        key="filtro_modelos_reais_sei",
+        "Pesquisar despachos ou documentos anteriores", key="filtro_modelos_reais_sei",
         placeholder="Ex.: despacho, medição, empenho, liquidação",
     )
-    documentos_reais = obter_documentos_sei_cache(
-        termo=filtro_modelo_real,
-        limite=100,
-    )
+    documentos_reais = obter_documentos_sei_cache(termo=filtro_modelo_real, limite=100)
     if documentos_reais:
         for documento in documentos_reais[:20]:
             titulo_doc = documento.get("nome_documento") or "Documento SEI"
@@ -4025,25 +3477,17 @@ elif menu == "4. Modelos, minutas e despachos":
                 st.caption("Modelo documental real do SEI. Revise e adapte integralmente antes de usar.")
                 if processo_doc != "Número não identificado":
                     st.button(
-                        processo_doc,
-                        key=f"abrir_modelo_processo_{documento.get('id')}",
-                        on_click=_abrir_processo_no_analisador,
-                        args=(processo_doc, None),
+                        processo_doc, key=f"abrir_modelo_processo_{documento.get('id')}",
+                        on_click=_abrir_processo_no_analisador, args=(processo_doc, None),
                         help="Abre a análise do processo que contém este modelo.",
                     )
                 texto_modelo = str(documento.get("texto") or "")
-                st.text_area(
-                    "Texto extraído",
-                    value=texto_modelo,
-                    height=280,
-                    key=f"modelo_real_{documento.get('id')}",
-                )
+                st.text_area("Texto extraído", value=texto_modelo, height=280, key=f"modelo_real_{documento.get('id')}")
                 st.download_button(
                     "Baixar modelo real como .txt",
                     data=texto_modelo.encode("utf-8"),
                     file_name=f"modelo_sei_{processo_doc}.txt".replace("/", "-"),
-                    mime="text/plain",
-                    key=f"baixar_modelo_real_{documento.get('id')}",
+                    mime="text/plain", key=f"baixar_modelo_real_{documento.get('id')}",
                 )
     else:
         st.info("Nenhum documento real foi salvo ainda. Leia processos na área “Robô e leitura SEI” para alimentar esta biblioteca.")
@@ -4053,8 +3497,7 @@ elif menu == "4. Modelos, minutas e despachos":
 
     escolha_mod_idx = st.selectbox(
         "Selecione o Modelo de Documento Desejado:",
-        range(len(catalogo)),
-        format_func=lambda i: opcoes_modelos[i],
+        range(len(catalogo)), format_func=lambda i: opcoes_modelos[i],
     )
     mod_selecionado = catalogo[escolha_mod_idx]
     modelo_completo = CATALOGO_MODELOS[mod_selecionado["id"]]
@@ -4067,8 +3510,10 @@ elif menu == "4. Modelos, minutas e despachos":
         "Confira também o nível de acesso e a hipótese legal nos autos."
     )
 
-    # Opção de preencher com dados de um processo ativo
-    usar_dados_ativo = st.checkbox("Preencher automaticamente com dados do último processo analisado", value=bool(st.session_state.get("resultado_analise")))
+    usar_dados_ativo = st.checkbox(
+        "Preencher automaticamente com dados do último processo analisado",
+        value=bool(st.session_state.get("resultado_analise")),
+    )
 
     dados_base = {}
     if usar_dados_ativo and st.session_state.get("resultado_analise"):
@@ -4098,127 +3543,72 @@ elif menu == "4. Modelos, minutas e despachos":
     )
     conjunto_referencia = st.selectbox(
         "Tipo de contratação e processo-modelo",
-        list(REFERENCIAS_MODELOS_SEI),
-        key="conjunto_precedentes_sei",
+        list(REFERENCIAS_MODELOS_SEI), key="conjunto_precedentes_sei",
     )
     configuracao_referencia = REFERENCIAS_MODELOS_SEI[conjunto_referencia]
     tipo_documento_referencia = st.selectbox(
-        "Documento a preparar",
-        list(configuracao_referencia["modelos"]),
+        "Documento a preparar", list(configuracao_referencia["modelos"]),
         key="tipo_documento_precedente",
     )
-    id_modelo_referencia = configuracao_referencia["modelos"][
-        tipo_documento_referencia
-    ]
+    id_modelo_referencia = configuracao_referencia["modelos"][tipo_documento_referencia]
     ids_referencia = list(dict.fromkeys(
-        [id_modelo_referencia]
-        + list(configuracao_referencia["referencias_adicionais"].values())
+        [id_modelo_referencia] + list(configuracao_referencia["referencias_adicionais"].values())
     ))
     documentos_referencia_cache = obter_documentos_sei_cache_por_ids(
-        configuracao_referencia["processo"],
-        ids_referencia,
+        configuracao_referencia["processo"], ids_referencia,
     )
     referencias_por_id = {}
     for documento in documentos_referencia_cache:
         id_documento = str(documento.get("id_documento") or "").strip()
         if id_documento and id_documento not in referencias_por_id:
             referencias_por_id[id_documento] = dict(documento)
-            referencias_por_id[id_documento]["processo_referencia"] = (
-                configuracao_referencia["processo"]
-            )
+            referencias_por_id[id_documento]["processo_referencia"] = configuracao_referencia["processo"]
     for id_documento, documento in referencias_por_id.items():
         papeis = []
         if id_documento == id_modelo_referencia:
             papeis.append(f"Modelo base: {tipo_documento_referencia}")
         papeis.extend(
-            titulo
-            for titulo, id_adicional
-            in configuracao_referencia["referencias_adicionais"].items()
+            titulo for titulo, id_adicional in configuracao_referencia["referencias_adicionais"].items()
             if id_documento == id_adicional
         )
         documento["papel_referencia"] = "; ".join(papeis)
 
     st.dataframe(
-        [
-            {
-                "Papel": "; ".join(
-                    (
-                        [f"Modelo base: {tipo_documento_referencia}"]
-                        if id_documento == id_modelo_referencia
-                        else []
-                    )
-                    + [
-                        titulo
-                        for titulo, id_adicional
-                        in configuracao_referencia["referencias_adicionais"].items()
-                        if id_documento == id_adicional
-                    ]
-                ),
-                "ID SEI": id_documento,
-                "Leitura local": (
-                    "Disponível"
-                    if id_documento in referencias_por_id
-                    else "Ainda não lido"
-                ),
-            }
-            for id_documento in ids_referencia
-        ],
-        hide_index=True,
-        alt=f"Modelos e referências SEI para {conjunto_referencia}",
+        [{"Papel": "; ".join(
+            ([f"Modelo base: {tipo_documento_referencia}"] if id_documento == id_modelo_referencia else [])
+            + [titulo for titulo, id_adicional in configuracao_referencia["referencias_adicionais"].items()
+               if id_documento == id_adicional]),
+          "ID SEI": id_documento,
+          "Leitura local": "Disponível" if id_documento in referencias_por_id else "Ainda não lido"}
+         for id_documento in ids_referencia],
+        hide_index=True, alt=f"Modelos e referências SEI para {conjunto_referencia}",
     )
 
     resultado_modelo_ativo = st.session_state.get("resultado_analise") or {}
     numero_modelo_atual = str(
         resultado_modelo_ativo.get("numero")
-        or (resultado_modelo_ativo.get("local") or {}).get("numero")
-        or ""
+        or (resultado_modelo_ativo.get("local") or {}).get("numero") or ""
     ).strip()
     processo_modelo_atual = (
-        obter_processo(numero_modelo_atual)
-        if usar_dados_ativo and numero_modelo_atual
-        else None
+        obter_processo(numero_modelo_atual) if usar_dados_ativo and numero_modelo_atual else None
     )
-    texto_modelo_atual = str(
-        (processo_modelo_atual or {}).get("texto") or ""
-    ).strip()
+    texto_modelo_atual = str((processo_modelo_atual or {}).get("texto") or "").strip()
     dados_modelo_atual = dict(dados_base)
     dados_ia_modelo_atual = resultado_modelo_ativo.get("ia") or {}
-    for campo in (
-        "categoria_objeto",
-        "objeto_licitacao",
-        "modalidade_licitacao",
-        "fase_licitacao",
-    ):
+    for campo in ("categoria_objeto", "objeto_licitacao", "modalidade_licitacao", "fase_licitacao"):
         if dados_ia_modelo_atual.get(campo):
             dados_modelo_atual[campo] = dados_ia_modelo_atual[campo]
     numero_atual_digitos = re.sub(r"\D", "", numero_modelo_atual)
     dados_modelo_atual["documentos_sei"] = [
-        documento
-        for documento in (dados_base.get("documentos_sei") or [])
+        documento for documento in (dados_base.get("documentos_sei") or [])
         if isinstance(documento, dict)
-        and (
-            not str(
-                documento.get("processo")
-                or documento.get("numero_processo")
-                or ""
-            ).strip()
-            or re.sub(
-                r"\D",
-                "",
-                str(
-                    documento.get("processo")
-                    or documento.get("numero_processo")
-                    or ""
-                ),
-            )
-            == numero_atual_digitos
-        )
+        and (not str(documento.get("processo") or documento.get("numero_processo") or "").strip()
+             or re.sub(r"\D", "", str(documento.get("processo") or documento.get("numero_processo") or "")) == numero_atual_digitos)
     ]
     dados_modelo_atual["ids_documentos"] = [
         str(documento.get("id_documento") or documento.get("id") or "")
         for documento in dados_modelo_atual["documentos_sei"]
-        if isinstance(documento, dict)
-        and (documento.get("id_documento") or documento.get("id"))
+        if isinstance(documento, dict) and (documento.get("id_documento") or documento.get("id"))
     ]
     orientacao_modelo_atual = resultado_modelo_ativo.get("orientacao") or {}
     dados_modelo_atual["unidade_destino"] = (
@@ -4229,35 +3619,22 @@ elif menu == "4. Modelos, minutas e despachos":
 
     tipos_documentos_precedentes = list(dict.fromkeys(
         [modelo["titulo"] for modelo in catalogo]
-        + [
-            tipo_documento
-            for configuracao in REFERENCIAS_MODELOS_SEI.values()
-            for tipo_documento in configuracao["modelos"]
-        ]
+        + [tipo_documento for configuracao in REFERENCIAS_MODELOS_SEI.values()
+           for tipo_documento in configuracao["modelos"]]
     ))
     tipo_documento_precedentes = st.selectbox(
         "Tipo de documento a adaptar com precedentes",
-        tipos_documentos_precedentes,
-        key="tipo_documento_precedente_automatico",
+        tipos_documentos_precedentes, key="tipo_documento_precedente_automatico",
     )
     st.markdown("### Adaptar documentos a processos SEI-RN semelhantes")
     if not (usar_dados_ativo and numero_modelo_atual and texto_modelo_atual):
-        st.info(
-            "Selecione um processo analisado em “Preencher automaticamente” "
-            "para localizar documentos históricos semelhantes e preparar o rascunho."
-        )
+        st.info("Selecione um processo analisado em “Preencher automaticamente” para localizar documentos históricos semelhantes e preparar o rascunho.")
         documentos_precedentes_gerais = []
     else:
         documentos_precedentes_gerais = selecionar_documentos_modelo(
-            documentos_atuais=[
-                {
-                    "nome": tipo_documento_precedentes,
-                    "texto": texto_modelo_atual,
-                }
-            ],
+            documentos_atuais=[{"nome": tipo_documento_precedentes, "texto": texto_modelo_atual}],
             processos_atuais=[numero_modelo_atual],
-            limite=3,
-            contexto_atual=dados_modelo_atual,
+            limite=3, contexto_atual=dados_modelo_atual,
         )
         if documentos_precedentes_gerais:
             st.caption(
@@ -4267,16 +3644,11 @@ elif menu == "4. Modelos, minutas e despachos":
                 "processo atual."
             )
             st.dataframe(
-                [
-                    {
-                        "Processo de referência": documento.get("processo") or "Não identificado",
-                        "Documento anterior": documento.get("nome") or "Documento SEI",
-                        "ID SEI de referência": documento.get("id_documento") or "Não identificado",
-                    }
-                    for documento in documentos_precedentes_gerais
-                ],
-                hide_index=True,
-                alt="Documentos SEI-RN semelhantes selecionados como referência",
+                [{"Processo de referência": documento.get("processo") or "Não identificado",
+                  "Documento anterior": documento.get("nome") or "Documento SEI",
+                  "ID SEI de referência": documento.get("id_documento") or "Não identificado"}
+                 for documento in documentos_precedentes_gerais],
+                hide_index=True, alt="Documentos SEI-RN semelhantes selecionados como referência",
             )
         else:
             st.info(
@@ -4289,20 +3661,14 @@ elif menu == "4. Modelos, minutas e despachos":
     if st.button(
         "Gerar rascunho do modelo selecionado com precedentes locais",
         key="gerar_rascunho_precedente_geral",
-        disabled=bool(
-            not documentos_precedentes_gerais
-            or not texto_modelo_atual
-            or not ollama_pronto_para_modelo
-        ),
+        disabled=bool(not documentos_precedentes_gerais or not texto_modelo_atual or not ollama_pronto_para_modelo),
     ):
         referencias_gerais_para_ia = [
-            {
-                "numero_processo": documento.get("processo"),
-                "nome_documento": documento.get("nome"),
-                "id_documento": documento.get("id_documento"),
-                "texto": documento.get("texto"),
-                "papel_referencia": "Exemplo histórico semelhante selecionado automaticamente",
-            }
+            {"numero_processo": documento.get("processo"),
+             "nome_documento": documento.get("nome"),
+             "id_documento": documento.get("id_documento"),
+             "texto": documento.get("texto"),
+             "papel_referencia": "Exemplo histórico semelhante selecionado automaticamente"}
             for documento in documentos_precedentes_gerais
         ]
         try:
@@ -4316,41 +3682,24 @@ elif menu == "4. Modelos, minutas e despachos":
         except (RequestException, RuntimeError, ValueError) as erro:
             st.error(f"Não foi possível gerar o rascunho local: {erro}")
         else:
-            st.session_state["rascunho_precedentes_geral_contexto"] = (
-                numero_modelo_atual,
-                tipo_documento_precedentes,
-            )
-            st.session_state["rascunho_precedentes_geral_editavel"] = (
-                rascunho_geral_precedente
-            )
+            st.session_state["rascunho_precedentes_geral_contexto"] = (numero_modelo_atual, tipo_documento_precedentes)
+            st.session_state["rascunho_precedentes_geral_editavel"] = rascunho_geral_precedente
             st.success("Rascunho gerado localmente; revise antes de usar no SEI.")
 
-    contexto_rascunho_geral = (
-        numero_modelo_atual,
-        tipo_documento_precedentes,
-    )
-    if (
-        st.session_state.get("rascunho_precedentes_geral_contexto")
-        == contexto_rascunho_geral
-    ):
+    contexto_rascunho_geral = (numero_modelo_atual, tipo_documento_precedentes)
+    if st.session_state.get("rascunho_precedentes_geral_contexto") == contexto_rascunho_geral:
         texto_rascunho_geral = st.text_area(
             "Rascunho adaptado com precedentes — revisar antes de usar",
-            key="rascunho_precedentes_geral_editavel",
-            height=420,
+            key="rascunho_precedentes_geral_editavel", height=420,
         )
         st.download_button(
             "Baixar rascunho adaptado (.txt)",
             data=texto_rascunho_geral.encode("utf-8"),
             file_name="rascunho_sei_precedentes.txt",
-            mime="text/plain",
-            key="baixar_rascunho_precedentes_geral",
+            mime="text/plain", key="baixar_rascunho_precedentes_geral",
         )
 
-    ids_referencia_faltantes = [
-        id_documento
-        for id_documento in ids_referencia
-        if id_documento not in referencias_por_id
-    ]
+    ids_referencia_faltantes = [id_documento for id_documento in ids_referencia if id_documento not in referencias_por_id]
     if ids_referencia_faltantes:
         st.warning(
             "Ainda não li todos os documentos do processo de referência "
@@ -4359,18 +3708,11 @@ elif menu == "4. Modelos, minutas e despachos":
             "indisponível até todos os IDs selecionados serem extraídos."
         )
     if not texto_modelo_atual:
-        st.info(
-            "Selecione um processo analisado em “Preencher automaticamente” "
-            "para adaptar o modelo aos autos atuais."
-        )
+        st.info("Selecione um processo analisado em “Preencher automaticamente” para adaptar o modelo aos autos atuais.")
     if st.button(
         "Gerar rascunho com precedentes locais",
         key="gerar_rascunho_precedente",
-        disabled=bool(
-            ids_referencia_faltantes
-            or not texto_modelo_atual
-            or not ollama_pronto_para_modelo
-        ),
+        disabled=bool(ids_referencia_faltantes or not texto_modelo_atual or not ollama_pronto_para_modelo),
     ):
         try:
             with st.spinner("Adaptando os modelos e referências com Ollama local..."):
@@ -4384,26 +3726,16 @@ elif menu == "4. Modelos, minutas e despachos":
             st.error(f"Não foi possível gerar o rascunho local: {erro}")
         else:
             st.session_state["rascunho_precedentes_sei_contexto"] = (
-                conjunto_referencia,
-                tipo_documento_referencia,
-                numero_modelo_atual,
+                conjunto_referencia, tipo_documento_referencia, numero_modelo_atual,
             )
             st.session_state["rascunho_precedentes_sei_editavel"] = rascunho_precedente
             st.success("Rascunho gerado localmente; revise antes de usar no SEI.")
 
-    contexto_rascunho_atual = (
-        conjunto_referencia,
-        tipo_documento_referencia,
-        numero_modelo_atual,
-    )
-    if (
-        st.session_state.get("rascunho_precedentes_sei_contexto")
-        == contexto_rascunho_atual
-    ):
+    contexto_rascunho_atual = (conjunto_referencia, tipo_documento_referencia, numero_modelo_atual)
+    if st.session_state.get("rascunho_precedentes_sei_contexto") == contexto_rascunho_atual:
         texto_rascunho_precedente = st.text_area(
             "Rascunho adaptado — revisar antes de usar",
-            key="rascunho_precedentes_sei_editavel",
-            height=440,
+            key="rascunho_precedentes_sei_editavel", height=440,
         )
         texto_html_rascunho = html_escape(texto_rascunho_precedente)
         texto_html_rascunho = re.sub(
@@ -4419,16 +3751,14 @@ elif menu == "4. Modelos, minutas e despachos":
             unsafe_allow_html=True,
         )
         slug_documento = re.sub(
-            r"[^a-zA-Z0-9_-]+",
-            "_",
+            r"[^a-zA-Z0-9_-]+", "_",
             f"{conjunto_referencia}_{tipo_documento_referencia}".lower(),
         ).strip("_")
         st.download_button(
             "Baixar rascunho por precedentes (.txt)",
             data=texto_rascunho_precedente.encode("utf-8"),
             file_name=f"rascunho_{slug_documento}.txt",
-            mime="text/plain",
-            key="baixar_rascunho_precedentes_txt",
+            mime="text/plain", key="baixar_rascunho_precedentes_txt",
         )
         if DOCX_DISPONIVEL:
             docx_precedente = gerar_docx_minuta(
@@ -4444,18 +3774,12 @@ elif menu == "4. Modelos, minutas e despachos":
                 mime="application/vnd.openxmlformats-officedocument.wordprocessingml.document",
                 key="baixar_rascunho_precedentes_docx",
             )
-        st.warning(
-            "O rascunho e as referências não substituem conferência técnica, "
-            "orçamentária e jurídica nem garantem aprovação."
-        )
+        st.warning("O rascunho e as referências não substituem conferência técnica, orçamentária e jurídica nem garantem aprovação.")
 
-    # Gera minuta
     minuta_mod = gerar_minuta_customizada(
         id_modelo=mod_selecionado["id"],
         dados_processo=dados_base,
-        campos_extras={
-            "unidade_destino": dados_modelo_atual["unidade_destino"],
-        },
+        campos_extras={"unidade_destino": dados_modelo_atual["unidade_destino"]},
     )
 
     texto_editavel_mod = st.text_area("Texto da Minuta para Cópia no SEI:", value=minuta_mod["texto_minuta"], height=350)
@@ -4478,8 +3802,7 @@ elif menu == "4. Modelos, minutas e despachos":
     with c_doc:
         bytes_docx_mod = gerar_docx_minuta(titulo=mod_selecionado["titulo"], texto_minuta=texto_editavel_mod, dados_processo=dados_base)
         st.download_button("📄 Baixar rascunho .docx", data=bytes_docx_mod, file_name=f"{mod_selecionado['id']}.docx", mime="application/vnd.openxmlformats-officedocument.wordprocessingml.document", width="stretch")
-
-    with st.expander("Registrar fluxo real da unidade como referência", expanded=False):
+     with st.expander("Registrar fluxo real da unidade como referência", expanded=False):
         st.caption(
             f"Registre apenas processos que efetivamente tramitaram pela {UNIDADE_REFERENCIA}. "
             "Casos concluídos são referências históricas da unidade; fluxos de processos "
@@ -4494,15 +3817,8 @@ elif menu == "4. Modelos, minutas e despachos":
                 "Tipo do processo",
                 placeholder="Ex.: MEDICAO, OBRA, ADITIVO",
             )
-            orgao_precedente = st.selectbox(
-                "Órgão",
-                ["SESAP-RN", "SEAD-RN"],
-            )
-            st.text_input(
-                "Unidade que participou da tramitação",
-                value=UNIDADE_REFERENCIA,
-                disabled=True,
-            )
+            orgao_precedente = st.selectbox("Órgão", ["SESAP-RN", "SEAD-RN"])
+            st.text_input("Unidade que participou da tramitação", value=UNIDADE_REFERENCIA, disabled=True)
             situacao_precedente = st.selectbox(
                 "Situação do processo",
                 [
@@ -4561,8 +3877,7 @@ elif menu == "4. Modelos, minutas e despachos":
                 resultado_referencia = {
                     "Em andamento — fluxo provisório": "EM_ANDAMENTO",
                     "Concluído com êxito — referência confirmada": "CONCLUIDO_COM_EXITO",
-                    "Concluído — referência histórica; resultado não classificado":
-                        "CONCLUIDO_REFERENCIA",
+                    "Concluído — referência histórica; resultado não classificado": "CONCLUIDO_REFERENCIA",
                 }[situacao_precedente]
                 campos_referencia = {
                     "numero_processo": numero_validado,
@@ -4599,33 +3914,25 @@ elif menu == "4. Modelos, minutas e despachos":
             caso for caso in listar_casos_sucesso()
             if caso_tramitou_pela_unidade(caso)
             and caso.get("resultado") in (
-                "CONCLUIDO_COM_EXITO",
-                "CONCLUIDO_REFERENCIA",
-                "CONCLUIDO",
-                "EM_ANDAMENTO",
+                "CONCLUIDO_COM_EXITO", "CONCLUIDO_REFERENCIA", "CONCLUIDO", "EM_ANDAMENTO",
             )
             and caso.get("fluxo_tramitacao")
         ]
         if precedentes_registrados:
             st.dataframe(
-                [
-                    {
-                        "Processo": caso.get("numero_processo") or "Não identificado",
-                        "Órgão": caso.get("orgao") or "Não informado",
-                        "Tipo": caso.get("tipo_processo") or "Não informado",
-                        "Objeto": caso.get("objeto") or "Não informado",
-                        "Situação": {
-                            "EM_ANDAMENTO": "Em andamento — fluxo provisório",
-                            "CONCLUIDO_COM_EXITO": "Concluído com êxito — referência confirmada",
-                            "CONCLUIDO_REFERENCIA":
-                                "Concluído — referência histórica; resultado não classificado",
-                            "CONCLUIDO":
-                                "Concluído — referência histórica; resultado não classificado",
-                        }.get(caso.get("resultado"), "Situação não classificada"),
-                        "Fluxo percorrido": caso.get("fluxo_tramitacao") or "",
-                    }
-                    for caso in precedentes_registrados[:20]
-                ],
+                [{
+                    "Processo": caso.get("numero_processo") or "Não identificado",
+                    "Órgão": caso.get("orgao") or "Não informado",
+                    "Tipo": caso.get("tipo_processo") or "Não informado",
+                    "Objeto": caso.get("objeto") or "Não informado",
+                    "Situação": {
+                        "EM_ANDAMENTO": "Em andamento — fluxo provisório",
+                        "CONCLUIDO_COM_EXITO": "Concluído com êxito — referência confirmada",
+                        "CONCLUIDO_REFERENCIA": "Concluído — referência histórica; resultado não classificado",
+                        "CONCLUIDO": "Concluído — referência histórica; resultado não classificado",
+                    }.get(caso.get("resultado"), "Situação não classificada"),
+                    "Fluxo percorrido": caso.get("fluxo_tramitacao") or "",
+                } for caso in precedentes_registrados[:20]],
                 hide_index=True,
                 alt="Fluxos reais de processos que tramitaram pela unidade",
             )
@@ -4637,7 +3944,7 @@ elif menu == "4. Modelos, minutas e despachos":
 
 
 # ==============================================================================
-# 4. ABA: ROBÔ AUTOMÁTICO SEI (SELENIUM)
+# 5. ABA: ROBÔ AUTOMÁTICO SEI (SELENIUM)
 # ==============================================================================
 
 elif menu == "5. Robô e leitura SEI":
@@ -4677,7 +3984,7 @@ elif menu == "5. Robô e leitura SEI":
 
 
 # ==============================================================================
-# 5. ABA: CONSULTORIA JURÍDICA / IA
+# 6. ABA: UNIDADES E FLUXOS
 # ==============================================================================
 
 elif menu == "6. Unidades e fluxos":
@@ -4697,49 +4004,26 @@ elif menu == "6. Unidades e fluxos":
         chave = re.sub(r"\D", "", numero_texto)
         if chave not in processos_disponiveis:
             processos_disponiveis[chave] = {
-                "numero": numero_texto,
-                "origens": [],
-                "registro": registro,
+                "numero": numero_texto, "origens": [], "registro": registro,
             }
         if origem not in processos_disponiveis[chave]["origens"]:
             processos_disponiveis[chave]["origens"].append(origem)
         if registro.get("id_procedimento"):
-            processos_disponiveis[chave]["registro"]["id_procedimento"] = (
-                registro["id_procedimento"]
-            )
+            processos_disponiveis[chave]["registro"]["id_procedimento"] = registro["id_procedimento"]
 
     lote_processos = st.session_state.get("resultado_leitura_lote") or {}
     for registro in lote_processos.get("processos") or []:
-        adicionar_processo_disponivel(
-            registro.get("numero_processo"),
-            "Controle de Processos",
-            registro,
-        )
+        adicionar_processo_disponivel(registro.get("numero_processo"), "Controle de Processos", registro)
     for registro in lote_processos.get("resultados") or []:
-        adicionar_processo_disponivel(
-            registro.get("numero_processo"),
-            "Controle de Processos",
-            registro,
-        )
+        adicionar_processo_disponivel(registro.get("numero_processo"), "Controle de Processos", registro)
     for processo in st.session_state.get("processos_atribuidos_resultado") or []:
-        adicionar_processo_disponivel(
-            processo.get("numero"),
-            "Atribuídos a mim",
-            processo,
-        )
+        adicionar_processo_disponivel(processo.get("numero"), "Atribuídos a mim", processo)
 
     resultado_ativo = st.session_state.get("resultado_analise") or {}
     if resultado_ativo.get("numero"):
-        adicionar_processo_disponivel(
-            resultado_ativo.get("numero"),
-            "Processo em foco",
-            resultado_ativo,
-        )
+        adicionar_processo_disponivel(resultado_ativo.get("numero"), "Processo em foco", resultado_ativo)
 
-    processos_ordenados = sorted(
-        processos_disponiveis.values(),
-        key=lambda item: item["numero"],
-    )
+    processos_ordenados = sorted(processos_disponiveis.values(), key=lambda item: item["numero"])
     if not processos_ordenados:
         st.info(
             "Nenhum número de processo foi identificado ainda. Conclua o login na "
@@ -4757,32 +4041,21 @@ elif menu == "6. Unidades e fluxos":
                 ):
                     st.session_state["processo_rota_selecionado"] = item["numero"]
 
-        numero_selecionado = str(
-            st.session_state.get("processo_rota_selecionado") or ""
-        )
+        numero_selecionado = str(st.session_state.get("processo_rota_selecionado") or "")
         item_selecionado = next(
-            (
-                item for item in processos_ordenados
-                if item["numero"] == numero_selecionado
-            ),
+            (item for item in processos_ordenados if item["numero"] == numero_selecionado),
             None,
         )
         if item_selecionado:
             st.markdown("---")
             st.subheader(f"Processo SEI {numero_selecionado}")
-            st.caption(
-                "Origem nesta sessão: "
-                + ", ".join(item_selecionado["origens"])
-            )
+            st.caption("Origem nesta sessão: " + ", ".join(item_selecionado["origens"]))
 
             processo_fluxo: Dict[str, Any] = {}
             dados_processo_fluxo: Dict[str, Any] = {}
             orientacao_fluxo: Dict[str, Any] = {}
             ia_fluxo: Dict[str, Any] = {}
-            if (
-                resultado_ativo
-                and resultado_ativo.get("numero") == numero_selecionado
-            ):
+            if resultado_ativo and resultado_ativo.get("numero") == numero_selecionado:
                 dados_processo_fluxo = resultado_ativo.get("local") or {}
                 orientacao_fluxo = resultado_ativo.get("orientacao") or {}
                 ia_fluxo = resultado_ativo.get("ia") or {}
@@ -4797,64 +4070,38 @@ elif menu == "6. Unidades e fluxos":
                         "andamento ou o SEI pode não ter liberado os documentos."
                     )
                     registro_fluxo = item_selecionado.get("registro") or {}
-                    id_fluxo = str(
-                        registro_fluxo.get("id_procedimento") or ""
-                    ).strip()
+                    id_fluxo = str(registro_fluxo.get("id_procedimento") or "").strip()
                     if not id_fluxo:
-                        registros_indexados = obter_processos_sei_indexados_por_numero(
-                            numero_selecionado
-                        )
+                        registros_indexados = obter_processos_sei_indexados_por_numero(numero_selecionado)
                         if registros_indexados:
-                            id_fluxo = str(
-                                registros_indexados[0].get("id_procedimento") or ""
-                            ).strip()
+                            id_fluxo = str(registros_indexados[0].get("id_procedimento") or "").strip()
                     if id_fluxo and st.button(
                         "Ler este processo agora",
                         key=f"ler_fluxo_{_chave_processo_sei(numero_selecionado)}",
                         disabled=get_robo().tarefa_background_ativa(),
                     ):
-                        st.session_state["processo_sei_menu_retorno"] = (
-                            "6. Unidades e fluxos"
-                        )
+                        st.session_state["processo_sei_menu_retorno"] = "6. Unidades e fluxos"
                         status_leitura_fluxo = get_robo().iniciar_leitura_processo_id_background(
                             id_fluxo,
-                            permitir_ia_externa=bool(
-                                st.session_state.get("permitir_ia_externa", False)
-                            ),
-                            pesquisar_fontes_oficiais=bool(
-                                st.session_state.get("pesquisar_fontes_oficiais", False)
-                            ),
+                            permitir_ia_externa=bool(st.session_state.get("permitir_ia_externa", False)),
+                            pesquisar_fontes_oficiais=bool(st.session_state.get("pesquisar_fontes_oficiais", False)),
                         )
-                        st.session_state["processo_sei_tarefa_id"] = (
-                            status_leitura_fluxo["id"]
-                        )
+                        st.session_state["processo_sei_tarefa_id"] = status_leitura_fluxo["id"]
                         st.info("Leitura iniciada em segundo plano.")
                 else:
-                    dados_processo_fluxo = extrair_dados_locais(
-                        texto_fluxo,
-                        numero_selecionado,
-                    )
-                    orientacao_fluxo = diagnosticar_e_orientar(
-                        dados_processo_fluxo
-                    )
+                    dados_processo_fluxo = extrair_dados_locais(texto_fluxo, numero_selecionado)
+                    orientacao_fluxo = diagnosticar_e_orientar(dados_processo_fluxo)
                     analise_salva = detalhe_fluxo.get("analise") or {}
                     ia_fluxo = {
-                        "resumo": (
-                            analise_salva.get("resumo")
-                            or processo_fluxo.get("resumo")
-                            or ""
-                        ),
+                        "resumo": analise_salva.get("resumo") or processo_fluxo.get("resumo") or "",
                         "proximos_passos": analise_salva.get("proximos_passos") or "",
                         "unidade_atual": "Não identificada nos dados locais.",
-                        "ultima_movimentacao": (
-                            "Não identificada nos dados locais."
-                        ),
+                        "ultima_movimentacao": "Não identificada nos dados locais.",
                     }
 
             if dados_processo_fluxo and orientacao_fluxo:
                 analise_fluxo = (
-                    resultado_ativo
-                    if resultado_ativo.get("numero") == numero_selecionado
+                    resultado_ativo if resultado_ativo.get("numero") == numero_selecionado
                     else {
                         "numero": numero_selecionado,
                         "local": dados_processo_fluxo,
@@ -4862,17 +4109,11 @@ elif menu == "6. Unidades e fluxos":
                         "ia": ia_fluxo,
                     }
                 )
-                st.write(
-                    "**Resumo:**",
-                    ia_fluxo.get("resumo")
-                    or processo_fluxo.get("resumo")
-                    or "Resumo não disponível.",
-                )
+                st.write("**Resumo:**", ia_fluxo.get("resumo") or processo_fluxo.get("resumo") or "Resumo não disponível.")
                 acao_fluxo = orientacao_fluxo.get("acao_recomendada") or {}
                 st.write(
                     "**Próxima ação sugerida:**",
-                    ia_fluxo.get("proximos_passos")
-                    or acao_fluxo.get("descricao")
+                    ia_fluxo.get("proximos_passos") or acao_fluxo.get("descricao")
                     or "Revisar os autos para definir a providência.",
                 )
                 st.write(
@@ -4895,6 +4136,10 @@ elif menu == "6. Unidades e fluxos":
                     args=(numero_selecionado, analise_fluxo),
                 )
 
+
+# ==============================================================================
+# 7. ABA: CONSULTORIA IA
+# ==============================================================================
 
 elif menu == "7. Consultoria IA":
     contexto_ia = st.session_state.get("contexto_processo_compartilhado") or {}
@@ -4978,10 +4223,7 @@ elif menu == "8. SEI por tipo de processo":
     robo_catalogo = get_robo()
     conectado_catalogo = robo_catalogo.esta_conectado()
     tarefa_catalogo = robo_catalogo.status_tarefa_background()
-    if (
-        conectado_catalogo
-        and not st.session_state.get("catalogo_leitura_automatica_iniciada")
-    ):
+    if conectado_catalogo and not st.session_state.get("catalogo_leitura_automatica_iniciada"):
         leitura_anterior_disponivel = (
             tarefa_catalogo.get("tipo") == "LISTA"
             and tarefa_catalogo.get("status") == "CONCLUIDA"
@@ -5006,28 +4248,17 @@ elif menu == "8. SEI por tipo de processo":
                 type="primary",
                 disabled=robo_catalogo.tarefa_background_ativa(),
                 key="ler_lista_sei_por_tipo",
-                help=(
-                    "Indexa e lê os processos da lista atualmente aberta na sessão "
-                    "autenticada do Chrome."
-                ),
+                help="Indexa e lê os processos da lista atualmente aberta na sessão autenticada do Chrome.",
             ):
-                status_leitura_catalogo = (
-                    robo_catalogo.iniciar_leitura_lista_background()
-                )
+                status_leitura_catalogo = robo_catalogo.iniciar_leitura_lista_background()
                 if status_leitura_catalogo.get("tipo") == "LISTA":
                     st.success(
                         "Leitura da lista iniciada. Os resultados aparecerão no "
                         "catálogo quando a tarefa terminar."
                     )
                 else:
-                    st.warning(
-                        "Já existe uma tarefa do SEI em andamento; aguarde a conclusão."
-                    )
-        elif st.button(
-            "Conectar / retomar sessão do SEI",
-            type="primary",
-            key="conectar_sei_por_tipo",
-        ):
+                    st.warning("Já existe uma tarefa do SEI em andamento; aguarde a conclusão.")
+        elif st.button("Conectar / retomar sessão do SEI", type="primary", key="conectar_sei_por_tipo"):
             try:
                 robo_catalogo.abrir_navegador()
             except (OSError, RequestException, WebDriverException) as erro:
@@ -5056,65 +4287,28 @@ elif menu == "8. SEI por tipo de processo":
         and isinstance(tarefa_catalogo.get("resultado"), dict)
     ):
         resultado_lista_catalogo = tarefa_catalogo["resultado"]
-        st.session_state["catalogo_processos_sei_sessao"] = (
-            _catalogo_resultados_leitura_sei(resultado_lista_catalogo)
-        )
-        st.session_state["catalogo_lista_origem_sessao"] = (
-            resultado_lista_catalogo.get("lista_origem") or ""
-        )
+        st.session_state["catalogo_processos_sei_sessao"] = _catalogo_resultados_leitura_sei(resultado_lista_catalogo)
+        st.session_state["catalogo_lista_origem_sessao"] = resultado_lista_catalogo.get("lista_origem") or ""
 
     if tarefa_catalogo.get("ativa"):
         progresso_catalogo = tarefa_catalogo.get("progresso") or {}
-        st.info(
-            progresso_catalogo.get(
-                "mensagem",
-                "Leitura do SEI em andamento; aguarde para atualizar o catálogo.",
-            )
-        )
+        st.info(progresso_catalogo.get("mensagem", "Leitura do SEI em andamento; aguarde para atualizar o catálogo."))
     elif tarefa_catalogo.get("status") == "FALHA":
-        st.error(
-            "A leitura do SEI falhou: "
-            + str(tarefa_catalogo.get("erro") or "erro não informado")
-        )
-    elif (
-        tarefa_catalogo.get("tipo") == "LISTA"
-        and tarefa_catalogo.get("status") == "CONCLUIDA"
-    ):
+        st.error("A leitura do SEI falhou: " + str(tarefa_catalogo.get("erro") or "erro não informado"))
+    elif tarefa_catalogo.get("tipo") == "LISTA" and tarefa_catalogo.get("status") == "CONCLUIDA":
         resultado_lista_catalogo = tarefa_catalogo.get("resultado") or {}
         if resultado_lista_catalogo.get("sucesso"):
-            st.success(
-                resultado_lista_catalogo.get(
-                    "mensagem",
-                    "Leitura da lista concluída.",
-                )
-            )
+            st.success(resultado_lista_catalogo.get("mensagem", "Leitura da lista concluída."))
         else:
-            st.warning(
-                resultado_lista_catalogo.get(
-                    "mensagem",
-                    "Leitura parcial; confira os processos e as lacunas.",
-                )
-            )
+            st.warning(resultado_lista_catalogo.get("mensagem", "Leitura parcial; confira os processos e as lacunas."))
         if resultado_lista_catalogo.get("erros"):
-            st.warning(
-                "Problemas ao indexar a lista: "
-                + "; ".join(resultado_lista_catalogo["erros"])
-            )
+            st.warning("Problemas ao indexar a lista: " + "; ".join(resultado_lista_catalogo["erros"]))
         if resultado_lista_catalogo.get("falhas_leitura"):
-            st.warning(
-                "Falhas de leitura: "
-                + "; ".join(resultado_lista_catalogo["falhas_leitura"])
-            )
+            st.warning("Falhas de leitura: " + "; ".join(resultado_lista_catalogo["falhas_leitura"]))
 
-    registros_catalogo = st.session_state.get(
-        "catalogo_processos_sei_sessao",
-        [],
-    )
+    registros_catalogo = st.session_state.get("catalogo_processos_sei_sessao", [])
     if st.session_state.get("catalogo_lista_origem_sessao"):
-        st.caption(
-            "Lista consultada na sessão atual: "
-            + st.session_state["catalogo_lista_origem_sessao"]
-        )
+        st.caption("Lista consultada na sessão atual: " + st.session_state["catalogo_lista_origem_sessao"])
     if not registros_catalogo:
         st.warning(
             "Nenhum resultado da sessão SEI está carregado. Confirme o login, abra "
@@ -5126,13 +4320,8 @@ elif menu == "8. SEI por tipo de processo":
         for registro in registros_catalogo:
             assunto = _assunto_catalogo_processos_sei(registro)
             tipo = re.sub(
-                r"\s+",
-                " ",
-                str(
-                    registro.get("categoria_objeto")
-                    or registro.get("tipo_processo")
-                    or ""
-                ),
+                r"\s+", " ",
+                str(registro.get("categoria_objeto") or registro.get("tipo_processo") or ""),
             ).strip()
             grupo = f"{tipo} · {assunto}" if tipo else assunto
             registro["assunto_catalogo"] = assunto
@@ -5145,11 +4334,9 @@ elif menu == "8. SEI por tipo de processo":
         ).strip().casefold()
         grupos_visiveis = {
             grupo: [
-                registro
-                for registro in processos
+                registro for registro in processos
                 if not busca_catalogo
-                or busca_catalogo
-                in " ".join(
+                or busca_catalogo in " ".join(
                     str(registro.get(campo) or "")
                     for campo in (
                         "numero_processo", "tipo_processo", "assunto_catalogo",
@@ -5161,71 +4348,37 @@ elif menu == "8. SEI por tipo de processo":
             ]
             for grupo, processos in grupos_catalogo.items()
         }
-        grupos_visiveis = {
-            grupo: processos
-            for grupo, processos in grupos_visiveis.items()
-            if processos
-        }
+        grupos_visiveis = {grupo: processos for grupo, processos in grupos_visiveis.items() if processos}
 
         if not grupos_visiveis:
             st.info("Nenhum processo corresponde ao filtro informado.")
         else:
             for grupo, processos in sorted(grupos_visiveis.items()):
-                with st.expander(
-                    f"{grupo} — {len(processos)} processo(s)",
-                    expanded=True,
-                ):
+                with st.expander(f"{grupo} — {len(processos)} processo(s)", expanded=True):
                     st.dataframe(
-                        [
-                            {
-                                "Processo SEI": (
-                                    processo.get("numero_processo")
-                                    or processo.get("id_procedimento")
-                                ),
-                                "Assunto geral": processo["assunto_catalogo"],
-                                "Categoria do objeto": (
-                                    processo.get("categoria_objeto")
-                                    or "NÃO IDENTIFICADA"
-                                ),
-                                "Modalidade / contratação": (
-                                    processo.get("modalidade_licitacao")
-                                    or "NÃO IDENTIFICADA"
-                                ),
-                                "Fase da licitação": (
-                                    processo.get("fase_licitacao")
-                                    or "NÃO IDENTIFICADA"
-                                ),
-                                "Primeiro documento": (
-                                    processo.get("primeiro_documento")
-                                    or "Ainda não lido"
-                                ),
-                                "Resumo / trecho disponível": (
-                                    processo.get("resumo")
-                                    or (
-                                        str(
-                                            processo.get(
-                                                "texto_primeiro_documento"
-                                            )
-                                            or ""
-                                        ).strip()[:420]
-                                        or "Resumo ainda não disponível; confira a cobertura da leitura."
-                                    )
-                                ),
-                                "Cobertura": (
-                                    processo.get("status_leitura")
-                                    if processo.get("status_leitura") in {
-                                        "INTEGRAL", "PARCIAL", "FALHA"
-                                    }
-                                    else "INDEXADO — ainda não lido"
-                                ),
-                                "Documentos com texto": (
-                                    f"{processo.get('documentos_lidos') or 0}/"
-                                    f"{processo.get('documentos_identificados') or 0}"
-                                ),
-                                "Lacunas": processo.get("erro_leitura") or "",
-                            }
-                            for processo in processos
-                        ],
+                        [{
+                            "Processo SEI": processo.get("numero_processo") or processo.get("id_procedimento"),
+                            "Assunto geral": processo["assunto_catalogo"],
+                            "Categoria do objeto": processo.get("categoria_objeto") or "NÃO IDENTIFICADA",
+                            "Modalidade / contratação": processo.get("modalidade_licitacao") or "NÃO IDENTIFICADA",
+                            "Fase da licitação": processo.get("fase_licitacao") or "NÃO IDENTIFICADA",
+                            "Primeiro documento": processo.get("primeiro_documento") or "Ainda não lido",
+                            "Resumo / trecho disponível": (
+                                processo.get("resumo")
+                                or str(processo.get("texto_primeiro_documento") or "").strip()[:420]
+                                or "Resumo ainda não disponível; confira a cobertura da leitura."
+                            ),
+                            "Cobertura": (
+                                processo.get("status_leitura")
+                                if processo.get("status_leitura") in {"INTEGRAL", "PARCIAL", "FALHA"}
+                                else "INDEXADO — ainda não lido"
+                            ),
+                            "Documentos com texto": (
+                                f"{processo.get('documentos_lidos') or 0}/"
+                                f"{processo.get('documentos_identificados') or 0}"
+                            ),
+                            "Lacunas": processo.get("erro_leitura") or "",
+                        } for processo in processos],
                         hide_index=True,
                         use_container_width=True,
                         alt=f"Processos agrupados em {grupo}",
@@ -5290,10 +4443,7 @@ elif menu == "9. Configurações":
         st.markdown(f"**Google Gemini API:** {'🟢 Configurado' if chave_atual else '🟡 Chave ausente'}")
         if st.button("Testar Conexão Gemini"):
             try:
-                r = chamar_gemini(
-                    "Responda apenas 'Conexão OK com o Gemini.'",
-                    system="Assistente.",
-                )
+                r = chamar_gemini("Responda apenas 'Conexão OK com o Gemini.'", system="Assistente.")
                 st.success(f"✅ {r}")
             except Exception as e:
                 st.error(f"❌ Erro no Gemini: {e}")
@@ -5303,10 +4453,7 @@ elif menu == "9. Configurações":
         st.caption(f"Modelo configurado: `{GROQ_MODEL}`")
         if st.button("Testar Conexão Groq"):
             try:
-                resposta = chamar_groq(
-                    "Responda apenas 'Conexão OK com a Groq.'",
-                    system="Assistente.",
-                )
+                resposta = chamar_groq("Responda apenas 'Conexão OK com a Groq.'", system="Assistente.")
                 st.success(f"✅ {resposta}")
             except Exception as e:
                 st.error(f"❌ Erro na Groq: {e}")
@@ -5318,3 +4465,271 @@ elif menu == "9. Configurações":
         "ou no `.env` do projeto. Opcionalmente, defina GROQ_MODEL. As chaves não "
         "são armazenadas no banco SQLite; não as inclua no código nem as compartilhe."
     )
+
+
+# ==============================================================================
+# 10. ABA: EMPENHOS E NOTAS FISCAIS
+# ==============================================================================
+
+elif menu == "10. Empenhos":
+    st.markdown("""
+    <div class="top-header">
+        <div>
+            <h1>▣ Empenhos, notas fiscais e contratos</h1>
+            <p>Valores extraídos do processo SEI, agregados por empresa e separados por fonte (OGU/repasse e OGE/contrapartida).</p>
+        </div>
+    </div>
+    """, unsafe_allow_html=True)
+
+    resultado_ativo = st.session_state.get("resultado_analise") or {}
+    numero_ativo = str(
+        resultado_ativo.get("numero")
+        or st.session_state.get("processo_ativo")
+        or ""
+    ).strip()
+
+    texto_processo = ""
+    if numero_ativo:
+        detalhe = obter_detalhe_processo(numero_ativo)
+        texto_processo = str((detalhe.get("processo") or {}).get("texto") or "")
+
+    if not texto_processo:
+        st.info(
+            "Nenhum processo ativo com texto carregado. Abra um processo na "
+            "aba **1. Análise de processo** ou cole o texto abaixo."
+        )
+        texto_manual = st.text_area(
+            "Colar texto do processo (opcional)",
+            height=200,
+            key="empenhos_texto_manual",
+        )
+        if texto_manual.strip():
+            texto_processo = texto_manual
+            numero_ativo = numero_ativo or "MANUAL"
+
+    if not texto_processo.strip():
+        st.stop()
+
+    with st.spinner("Extraindo empenhos, notas fiscais e consultando Compras.gov.br..."):
+        local = resultado_ativo.get("local") or {}
+        orgao = str(local.get("orgao") or "")
+        cnpj_orgao = ""
+        mapa_cnpj = {
+            "SEAD-RN": "08.000.000/0001-00",
+            "SESAP-RN": "08.241.754/0001-45",
+        }
+        for chave, valor in mapa_cnpj.items():
+            if chave in orgao.upper():
+                cnpj_orgao = valor
+                break
+
+        ano_atual = date.today().year
+        dados_empenho = analisar_empenhos(
+            texto_sei=texto_processo,
+            numero_processo=numero_ativo,
+            cnpj_orgao=cnpj_orgao,
+            ano=ano_atual,
+            usar_comprasgov=bool(st.session_state.get("permitir_ia_externa", False)),
+        )
+
+    resumo = dados_empenho.get("resumo") or {}
+    st.success(
+        f"**Processo:** {numero_ativo} · "
+        f"**OGU (Repasse):** R$ {resumo.get('total_ogu', 0):,.2f} · "
+        f"**OGE (Contrapartida):** R$ {resumo.get('total_oge', 0):,.2f} · "
+        f"**Total geral:** R$ {resumo.get('total_geral', 0):,.2f}"
+    )
+
+    blocos = dados_empenho.get("empresas") or []
+    if not blocos:
+        st.warning("Nenhum empenho, nota fiscal ou empresa identificada no texto.")
+    else:
+        for idx, bloco in enumerate(blocos):
+            with st.container(border=True):
+                col1, col2 = st.columns([2, 1])
+                with col1:
+                    st.subheader(bloco["empresa"])
+                    if bloco.get("cnpj"):
+                        st.caption(f"CNPJ: {bloco['cnpj']}")
+                    if bloco.get("contrato_numero"):
+                        st.caption(
+                            f"Contrato: {bloco['contrato_numero']} · "
+                            f"Valor total: R$ {bloco.get('contrato_valor_total', 0):,.2f}"
+                        )
+                with col2:
+                    totais = bloco.get("totais_por_fonte") or {}
+                    st.metric("OGU (Repasse)", f"R$ {totais.get('total_ogu', 0):,.2f}")
+                    st.metric("OGE (Contrapartida)", f"R$ {totais.get('total_oge', 0):,.2f}")
+                    st.metric("Total geral", f"R$ {totais.get('total_geral', 0):,.2f}")
+
+                pagamentos = bloco.get("pagamentos_contrato") or {}
+                if pagamentos:
+                    st.markdown("### Pagamentos do contrato")
+                    col_p1, col_p2, col_p3 = st.columns(3)
+                    col_p1.metric("Total pago", f"R$ {pagamentos.get('total_pago', 0):,.2f}")
+                    col_p2.metric("Saldo restante", f"R$ {pagamentos.get('saldo_restante', 0):,.2f}")
+                    col_p3.metric("Percentual pago", f"{pagamentos.get('percentual_pago', 0):,.2f}%")
+                    totais_tipo = pagamentos.get("totais_por_tipo") or {}
+                    st.caption(
+                        f"Principal: R$ {totais_tipo.get('principal', 0):,.2f} · "
+                        f"Retenção INSS: R$ {totais_tipo.get('retencao_inss', 0):,.2f} · "
+                        f"Retenção ISS: R$ {totais_tipo.get('retencao_iss', 0):,.2f}"
+                    )
+                    if pagamentos.get("pagamentos"):
+                        st.dataframe(
+                            [{
+                                "Tipo": p.get("tipo", ""),
+                                "Documento": p.get("documento", ""),
+                                "Data": p.get("data", ""),
+                                "Valor (R$)": f"{p.get('valor', 0):,.2f}",
+                                "Fonte": p.get("fonte", ""),
+                                "Descrição": p.get("descricao", ""),
+                            } for p in pagamentos["pagamentos"]],
+                            hide_index=True,
+                            key=f"pagamentos_{idx}",
+                        )
+
+                st.markdown("**Empenhos**")
+                if bloco.get("empenhos"):
+                    st.dataframe(
+                        [{
+                            "Número": e["numero"],
+                            "Data": e.get("data_texto") or e.get("data") or "N/I",
+                            "Valor (R$)": f"{e['valor']:,.2f}",
+                            "Fonte": e.get("fonte", "NÃO IDENTIFICADA"),
+                            "ID SEI": e.get("id_sei") or "N/I",
+                        } for e in bloco["empenhos"]],
+                        hide_index=True,
+                        key=f"empenhos_{idx}",
+                    )
+                else:
+                    st.info("Nenhum empenho com valor identificado.")
+
+                st.markdown("**Notas fiscais**")
+                if bloco.get("notas_fiscais"):
+                    st.dataframe(
+                        [{
+                            "Número": n["numero"],
+                            "Data": n.get("data_texto") or n.get("data") or "N/I",
+                            "Valor (R$)": f"{n['valor']:,.2f}",
+                            "ID SEI": n.get("id_sei") or "N/I",
+                        } for n in bloco["notas_fiscais"]],
+                        hide_index=True,
+                        key=f"notas_{idx}",
+                    )
+                else:
+                    st.info("Nenhuma nota fiscal com valor identificada.")
+
+                nfs = bloco.get("nfs")
+                if nfs:
+                    st.markdown("**Nota Fiscal Serviço (NFS)**")
+                    st.table(
+                        {
+                            "Número NFS": nfs.get("numero_nfs") or "N/I",
+                            "Valor": f"R$ {nfs.get('valor', 0):,.2f}",
+                            "Emissão": nfs.get("data_emissao") or "N/I",
+                            "Apresentação": nfs.get("data_apresentacao") or "N/I",
+                            "Aceite": nfs.get("data_aceite") or "N/I",
+                            "Vencimento": nfs.get("data_vencimento") or "N/I",
+                            "Competência": nfs.get("competencia") or "N/I",
+                            "Situação": nfs.get("situacao") or "N/I",
+                            "Processo": nfs.get("processo") or "N/I",
+                        },
+                        border="horizontal",
+                        width="stretch",
+                    )
+
+                atesto = bloco.get("atesto")
+                if atesto:
+                    st.markdown("**Atesto de Serviço**")
+                    st.table(
+                        {
+                            "Contrato": atesto.get("contrato") or "N/I",
+                            "Prestador": atesto.get("prestador") or "N/I",
+                            "Serviço": atesto.get("servico") or "N/I",
+                            "Boletim de Medição": atesto.get("boletim_medicao") or "N/I",
+                            "Valor da Medição": f"R$ {atesto.get('valor_medicao', 0):,.2f}",
+                            "Nota Fiscal": atesto.get("numero_nf") or "N/I",
+                            "Competência NF": atesto.get("competencia_nf") or "N/I",
+                            "Período": (
+                                f"{atesto.get('periodo_inicio') or 'N/I'} a "
+                                f"{atesto.get('periodo_fim') or 'N/I'}"
+                            ),
+                            "Data do Atesto": atesto.get("data_atesto") or "N/I",
+                            "Fiscal": atesto.get("fiscal") or "N/I",
+                        },
+                        border="horizontal",
+                        width="stretch",
+                    )
+
+                despacho = bloco.get("despacho")
+                if despacho:
+                    st.markdown("**Despacho Decisório**")
+                    rel = despacho.get("relatorio_conformidade") or {}
+                    st.table(
+                        {
+                            "Número": despacho.get("numero_despacho") or "N/I",
+                            "Processo": despacho.get("processo") or "N/I",
+                            "Interessado": despacho.get("interessado") or "N/I",
+                            "Contrato": despacho.get("contrato") or "N/I",
+                            "Medição": despacho.get("medicao") or "N/I",
+                            "Relatório de Conformidade": (
+                                f"{rel.get('numero') or 'N/I'} (id {rel.get('id_sei') or 'N/I'})"
+                            ),
+                            "Unidade de Destino": despacho.get("unidade_destino") or "N/I",
+                            "Decisão": despacho.get("decisao") or "N/I",
+                        },
+                        border="horizontal",
+                        width="stretch",
+                    )
+
+                rre = bloco.get("rre")
+                if rre:
+                    st.markdown("**RRE CAIXA (Relatório Resumo do Empreendimento)**")
+                    vals = rre.get("valores") or {}
+                    st.table(
+                        {
+                            "Operação": rre.get("operacao") or "N/I",
+                            "Convênio": rre.get("convenio") or "N/I",
+                            "Medição": rre.get("medicao") or "N/I",
+                            "Execução Física": rre.get("execucao_fisica") or "N/I",
+                            "Lote de Licitação": rre.get("lote_licitacao") or "N/I",
+                            "Repasse (OGU)": f"R$ {vals.get('repasse', 0):,.2f}",
+                            "Contrapartida (OGE)": f"R$ {vals.get('contrapartida', 0):,.2f}",
+                            "Investimento": f"R$ {vals.get('investimento', 0):,.2f}",
+                            "Total do Período": f"R$ {vals.get('total_periodo', 0):,.2f}",
+                        },
+                        border="horizontal",
+                        width="stretch",
+                    )
+
+                transf = bloco.get("transferegov")
+                if transf and any(
+                    v for v in transf.values() if v not in ("", 0.0, None)
+                ):
+                    st.markdown("**Autorização de Desbloqueio (Transferegov)**")
+                    st.table(
+                        {
+                            "Contrato de Repasse": transf.get("contrato_repasse") or "N/I",
+                            "Operação": transf.get("operacao") or "N/I",
+                            "Conta Vinculada": transf.get("conta_vinculada") or "N/I",
+                            "Repasse (OGU)": f"R$ {transf.get('repasse', 0):,.2f}",
+                            "Contrapartida (OGE)": f"R$ {transf.get('contrapartida', 0):,.2f}",
+                            "Rendimentos": f"R$ {transf.get('rendimentos', 0):,.2f}",
+                            "Total Autorizado": f"R$ {transf.get('total_autorizado', 0):,.2f}",
+                        },
+                        border="horizontal",
+                        width="stretch",
+                    )
+
+                alertas_bloco = bloco.get("alertas") or []
+                if alertas_bloco:
+                    st.markdown("**Alertas de divergência**")
+                    for alerta in alertas_bloco:
+                        st.warning(alerta)
+
+    st.caption(
+        "Os valores são extraídos do texto do SEI e complementados pela API de "
+        "Dados Abertos do Compras.gov.br quando autorizado. Confira sempre nos "
+        "documentos oficiais antes de decidir."
+    )           
