@@ -582,6 +582,15 @@ if "processos_atribuidos_ultima_leitura" not in st.session_state:
     st.session_state["processos_atribuidos_ultima_leitura"] = None
 if "sei_login_confirmado" not in st.session_state:
     st.session_state["sei_login_confirmado"] = False
+if "lote_abas" not in st.session_state:
+    st.session_state["lote_abas"] = {
+        "solicitacoes": [],
+        "resultados": {},
+        "progresso": "0/0",
+        "status": "idle",
+        "tarefa_id": "",
+        "erro": "",
+    }
 
 
 def _sincronizar_contexto_processo_ativo() -> Dict[str, Any]:
@@ -599,7 +608,10 @@ def _sincronizar_contexto_processo_ativo() -> Dict[str, Any]:
     return contexto
 
 
-contexto_processo_compartilhado = _sincronizar_contexto_processo_ativo()def _analisar_numero_colado_automaticamente() -> None:
+contexto_processo_compartilhado = _sincronizar_contexto_processo_ativo()
+
+
+def _analisar_numero_colado_automaticamente() -> None:
     numero = extrair_numero_processo(str(st.session_state.get("input_num_manual") or ""))
     if not numero:
         return
@@ -719,6 +731,28 @@ def _publicar_analise_automatica(
     return not erro
 
 
+def _chave_aba_solicitacao(registro: Dict[str, Any]) -> str:
+    id_proc = str(registro.get("id_procedimento") or "").strip()
+    if id_proc:
+        return f"proc_{id_proc}"
+    numero = str(registro.get("numero_processo") or "").strip()
+    return f"num_{_chave_processo_sei(numero) or numero.casefold()}"
+
+
+def _publicar_resultado_aba(chave: str, resultado: Dict[str, Any]) -> None:
+    lote = st.session_state.get("lote_abas") or {}
+    resultados = lote.setdefault("resultados", {})
+    resultados[chave] = resultado or {}
+    if not st.session_state.get("resultado_analise"):
+        analise = (resultado or {}).get("analise")
+        if isinstance(analise, dict):
+            _publicar_analise_automatica(
+                analise,
+                (resultado or {}).get("escopo_leitura"),
+                (resultado or {}).get("mensagem_leitura", ""),
+            )
+
+
 def _aplicar_texto_processo_pendente() -> None:
     pendente = st.session_state.pop("texto_processo_sei_pendente", None)
     if not isinstance(pendente, dict):
@@ -820,7 +854,7 @@ def _processar_resultado_lista_background(status: Dict[str, Any]) -> None:
 
 
 def _processar_atribuidos_background(robo: Any) -> bool:
-    status = robo.status_tarefa_background()
+    status = robo.status_tarefa_background() or {}
     tarefa_id = str(st.session_state.get("processos_atribuidos_tarefa_id") or "")
     if (
         not tarefa_id
@@ -927,6 +961,7 @@ def _garantir_sessao_sei_aberta(robo: Any) -> bool:
         return False
 
     st.session_state.pop("sei_navegador_erro", None)
+    st.session_state.pop("sei_navegador_abertura_tentada", None)
     st.session_state["sei_navegador_ja_conectado"] = True
     return True
 
@@ -985,7 +1020,7 @@ def _abrir_processo_no_analisador(
 
     st.session_state["processo_ativo"] = numero_processo
     st.session_state["resultado_analise"] = resultado
-    st.session_state["escopo_leitura_atual"] = resultado.get("escopo_leitura")
+    st.session_state["escopo_leitura_atual"] = resultado.get("escopo_leitura") or {}
     st.session_state["numero_pendente_auto"] = ""
     if processo.get("texto"):
         st.session_state["texto_processo_sei_pendente"] = {
@@ -1317,6 +1352,49 @@ def _render_dados_de_tramitacao(
         )
 
 
+def _render_resultado_solicitacao(sol: Dict[str, Any], res: Dict[str, Any]) -> None:
+    numero = str(res.get("numero_processo") or sol.get("numero_processo") or "").strip()
+    if res.get("sucesso"):
+        st.success(res.get("mensagem") or f"Processo {numero} lido.")
+    else:
+        st.warning(
+            res.get("mensagem")
+            or "; ".join(res.get("falhas_leitura") or [])
+            or "Leitura parcial; confira as lacunas."
+        )
+    if res.get("resumo"):
+        st.write("**Resumo para triagem:**", res["resumo"])
+    if res.get("proxima_acao"):
+        st.write("**Providência sugerida:**", res["proxima_acao"])
+    if res.get("destino_sugerido"):
+        st.write("**Destino sugerido:**", res["destino_sugerido"])
+    contexto = res.get("contexto_modelo") or {}
+    if contexto:
+        st.caption(
+            f"Contexto da IA: {contexto.get('caracteres_enviados', 0)} "
+            f"de {contexto.get('caracteres_disponiveis', 0)} caracteres enviados."
+        )
+    cobertura = res.get("cobertura_leitura") or {}
+    if cobertura.get("relatorio_recebido") and not cobertura.get("sem_falhas_detectadas"):
+        st.warning(
+            "A leitura foi parcial; não conclua pela ausência de informação que não pôde ser extraída."
+        )
+    if res.get("falhas_leitura"):
+        with st.expander("Lacunas desta leitura"):
+            for falha in res["falhas_leitura"]:
+                st.markdown(f"- {falha}")
+    analise_item = res.get("analise")
+    if isinstance(analise_item, dict):
+        analise_item = dict(analise_item)
+        analise_item.setdefault("escopo_leitura", res.get("escopo_leitura") or {})
+    st.button(
+        f"Abrir análise completa — {numero or sol['chave']}",
+        key=f"abrir_analise_aba_{sol['chave']}",
+        on_click=_abrir_processo_no_analisador,
+        args=(numero, analise_item),
+    )
+
+
 # ==============================================================================
 # SIDEBAR / NAVEGAÇÃO
 # ==============================================================================
@@ -1513,7 +1591,7 @@ def monitorar_processo_sei_em_segundo_plano():
             "Sessão SEI autenticada. O app está monitorando os processos "
             "acessíveis e publicará as leituras nas áreas correspondentes."
         )
-        st.rerun()
+        st.rerun(scope="app")
         return
 
     try:
@@ -1564,6 +1642,44 @@ def monitorar_processo_sei_em_segundo_plano():
 
 
 monitorar_processo_sei_em_segundo_plano()
+
+
+@st.fragment(run_every=1.0)
+def monitorar_lote_abas():
+    lote = st.session_state.get("lote_abas") or {}
+    if lote.get("status") != "rodando":
+        return
+    robo_monitor = get_robo()
+    status = robo_monitor.status_tarefa_background() or {}
+    if status.get("id") != lote.get("tarefa_id"):
+        return
+    por_chave = robo_monitor.resultados_por_chave()
+    resultados = lote.setdefault("resultados", {})
+    for chave, res in por_chave.items():
+        if res is not None and chave not in resultados:
+            resultados[chave] = res
+            _publicar_resultado_aba(chave, res)
+    prog = status.get("progresso") or {}
+    if prog.get("percentual") is not None:
+        lote["progresso"] = f"{int(prog['percentual'] * 100)}%"
+    if status.get("ativa"):
+        st.progress(
+            float(prog.get("percentual") or 0.0),
+            text=prog.get("mensagem", "Lendo solicitações..."),
+        )
+        return
+    if status.get("status") == "CONCLUIDA":
+        lote["status"] = "concluido"
+        lote["progresso"] = "100%"
+        st.rerun(scope="app")
+    elif status.get("status") == "FALHA":
+        lote["status"] = "falha"
+        lote["erro"] = status.get("erro") or "Falha na leitura do lote."
+        st.error(lote["erro"])
+        st.rerun(scope="app")
+
+
+monitorar_lote_abas()
 
 
 def _montar_dados_painel_inicio() -> Dict[str, Any]:
@@ -2090,90 +2206,64 @@ elif menu == "1. Análise de processo":
             "ou interromper carregamentos."
         )
         if st.button(
-            "Ler e indexar todos os processos desta lista",
+            "Ler todas as solicitações e preencher as abas",
             type="primary",
-            disabled=not conectado,
-            key="ler_todos_processos_lista_atual",
+            disabled=not conectado or robo.tarefa_background_ativa(),
+            key="ler_todas_solicitacoes_abas",
+            help="Lê cada solicitação da lista atual do SEI e preenche a aba correspondente.",
         ):
-            status = robo.iniciar_leitura_lista_background()
-            if status.get("tipo") == "LISTA":
+            indexados = listar_processos_sei_indexados() or []
+            solicitacoes, chaves_por_id = [], {}
+            for item in indexados:
+                id_proc = str(item.get("id_procedimento") or "").strip()
+                if not id_proc:
+                    continue
+                chave = _chave_aba_solicitacao(item)
+                titulo = str(item.get("numero_processo") or "").strip() or f"Processo {id_proc}"
+                solicitacoes.append({
+                    "chave": chave,
+                    "titulo": titulo,
+                    "id_procedimento": id_proc,
+                    "numero_processo": str(item.get("numero_processo") or ""),
+                })
+                chaves_por_id[id_proc] = chave
+            if not solicitacoes:
+                st.warning("Nenhum processo indexado para ler. Abra a lista no SEI primeiro.")
+            else:
+                st.session_state["lote_abas"] = {
+                    "solicitacoes": solicitacoes,
+                    "resultados": {},
+                    "progresso": f"0/{len(solicitacoes)}",
+                    "status": "rodando",
+                    "tarefa_id": "",
+                    "erro": "",
+                }
+                status = robo.iniciar_leitura_lista_por_chaves_background(chaves_por_id)
+                st.session_state["lote_abas"]["tarefa_id"] = status.get("id", "")
                 st.session_state["ultima_leitura_lista_sei"] = time.monotonic()
-                st.info("Leitura iniciada em segundo plano; você pode usar as demais áreas.")
-            else:
-                st.warning("Outra leitura SEI está em andamento. Ela será concluída primeiro.")
+                st.rerun()
 
-        resultado_lote = st.session_state.get("resultado_leitura_lote")
-        if resultado_lote:
-            if resultado_lote.get("sucesso"):
-                st.success(resultado_lote.get("mensagem", "Leitura concluída."))
-            elif resultado_lote.get("resultados"):
-                st.warning(resultado_lote.get("mensagem", "Leitura parcial; confira as lacunas."))
-            else:
-                st.error(resultado_lote.get("mensagem", "Não foi possível ler a lista."))
-
-            resultados_lote = resultado_lote.get("resultados") or []
-            if resultados_lote:
-                st.dataframe(
-                    [
-                        {
-                            "Processo SEI": item.get("numero_processo") or "Não identificado",
-                            "ID do procedimento": item.get("id_procedimento"),
-                            "Documentos identificados": item.get("documentos_identificados", 0),
-                            "Textos extraídos": item.get("documentos_lidos", 0),
-                            "Cobertura": "Integral confirmada" if item.get("sucesso") else "Parcial / não confirmada",
-                            "Resumo para triagem": item.get("resumo", ""),
-                            "Providência sugerida (conferir)": item.get("proxima_acao", ""),
-                            "Destino sugerido (confirmar)": item.get("destino_sugerido", ""),
-                            "Lacunas": "; ".join(item.get("falhas_leitura") or []),
-                        }
-                        for item in resultados_lote
-                    ],
-                    hide_index=True,
-                    alt="Cobertura da leitura em lote dos processos do SEI",
-                )
-                for item in resultados_lote:
-                    numero_item = item.get("numero_processo") or item.get("id_procedimento") or "Processo sem identificador"
-                    with st.expander(f"Próximos passos — {numero_item}"):
-                        st.write("**Resumo para triagem:**", item.get("resumo", "Não disponível."))
-                        contexto_modelo = item.get("contexto_modelo") or {}
-                        cobertura_modelo = item.get("cobertura_leitura") or {}
-                        if contexto_modelo:
-                            st.caption(
-                                f"Contexto da IA: {contexto_modelo.get('caracteres_enviados', 0)} "
-                                f"de {contexto_modelo.get('caracteres_disponiveis', 0)} caracteres "
-                                "do processo enviados."
-                            )
-                        if contexto_modelo.get("trechos_intermediarios_omitidos"):
-                            st.warning(
-                                "A IA recebeu trechos do início e do fim; partes intermediárias "
-                                "foram omitidas. Confira os autos antes de concluir."
-                            )
-                        if cobertura_modelo.get("relatorio_recebido") and not cobertura_modelo.get("sem_falhas_detectadas"):
-                            st.warning(
-                                "A leitura do SEI foi parcial; não conclua pela ausência "
-                                "de informação que não pôde ser extraída."
-                            )
-                        st.write("**Providência sugerida:**", item.get("proxima_acao", "Revisar os autos para definir a providência."))
-                        st.write("**Destino sugerido:**", item.get("destino_sugerido", "Confirmar competência no SEI-RN."))
-                        st.caption("Sugestões automatizadas não confirmam competência, prazo ou autorização para tramitar.")
-                        if item.get("falhas_leitura"):
-                            st.warning("Lacunas: " + "; ".join(item["falhas_leitura"]))
-                        if item.get("numero_processo"):
-                            analise_item = item.get("analise")
-                            if isinstance(analise_item, dict):
-                                analise_item = dict(analise_item)
-                                analise_item.setdefault("escopo_leitura", item.get("escopo_leitura") or {})
-                            st.button(
-                                f"{item['numero_processo']} · Abrir análise completa",
-                                key=f"abrir_analise_lote_{item.get('id_procedimento')}",
-                                on_click=_abrir_processo_no_analisador,
-                                args=(item["numero_processo"], analise_item),
-                            )
-            if resultado_lote.get("erros"):
-                st.warning("Problemas de indexação: " + "; ".join(resultado_lote["erros"]))
-            if resultado_lote.get("falhas_leitura"):
-                with st.expander("Detalhes das falhas e documentos não acessados"):
-                    st.write(resultado_lote["falhas_leitura"])
+        lote_abas = st.session_state.get("lote_abas") or {}
+        solicitacoes = lote_abas.get("solicitacoes") or []
+        if solicitacoes:
+            st.markdown("#### Solicitações da lista — cada aba já carrega o resultado da sua leitura")
+            st.caption(
+                f"Progresso: {lote_abas.get('progresso', '0/0')} · "
+                f"Status: {lote_abas.get('status', 'idle')}"
+            )
+            tabs = st.tabs([s["titulo"] for s in solicitacoes])
+            for tab, sol in zip(tabs, solicitacoes):
+                with tab:
+                    res = (lote_abas.get("resultados") or {}).get(sol["chave"])
+                    if res is None:
+                        st.info(
+                            "Aguardando leitura desta solicitação. O conteúdo aparece "
+                            "automaticamente assim que o robô terminar esta aba."
+                        )
+                        continue
+                    _render_resultado_solicitacao(sol, res)
+            if lote_abas.get("erro"):
+                st.error(lote_abas["erro"])
 
         with st.expander("Processos já indexados localmente"):
             indexados = listar_processos_sei_indexados()
@@ -2284,6 +2374,7 @@ elif menu == "1. Análise de processo":
             st.button(
                 p_escolhido["numero"],
                 width="stretch",
+                key=f"abrir_banco_{p_escolhido['numero']}",
                 on_click=_abrir_processo_no_analisador,
                 args=(p_escolhido["numero"], None),
                 help="Abre a análise correspondente a este processo.",
@@ -3802,7 +3893,7 @@ elif menu == "4. Modelos, minutas e despachos":
     with c_doc:
         bytes_docx_mod = gerar_docx_minuta(titulo=mod_selecionado["titulo"], texto_minuta=texto_editavel_mod, dados_processo=dados_base)
         st.download_button("📄 Baixar rascunho .docx", data=bytes_docx_mod, file_name=f"{mod_selecionado['id']}.docx", mime="application/vnd.openxmlformats-officedocument.wordprocessingml.document", width="stretch")
-     with st.expander("Registrar fluxo real da unidade como referência", expanded=False):
+    with st.expander("Registrar fluxo real da unidade como referência", expanded=False):
         st.caption(
             f"Registre apenas processos que efetivamente tramitaram pela {UNIDADE_REFERENCIA}. "
             "Casos concluídos são referências históricas da unidade; fluxos de processos "

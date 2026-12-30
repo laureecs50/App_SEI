@@ -54,8 +54,6 @@ from banco import (
     obter_hash_documento,
 )
 
-# CORREÇÃO: import defensivo — se analisar_somente_se_novo/resumo_local não existirem,
-# usa fallback para analisar/extrair_dados_locais.
 from analisador_sei import analisar, extrair_dados_locais
 
 try:
@@ -72,7 +70,6 @@ except ImportError:
 from utils import extrair_numero_processo, normalizar_processo
 from processos_relacionados import localizar_relacionados
 
-# IA obrigatória
 from ia_local import (
     perguntar_ia,
     enriquecer_analise_com_ia,
@@ -96,12 +93,10 @@ URL_SEI_CONTROLE_PROCESSOS = (
     "&infra_sistema=100000100&infra_unidade_atual=110001319"
 )
 
-# CORREÇÃO: perfil do Chrome EXCLUSIVO do robô (nunca compartilhado com o Chrome do usuário)
 PASTA_PERFIL_SEI = BASE_DIR / "dados" / "perfil_chrome_sei_robo"
 ARQUIVO_PORTA_DEBUGGER_SEI = BASE_DIR / "dados" / "sei_chrome_debugger_port.txt"
 ARQUIVO_ULTIMA_PAGINA_SEI = BASE_DIR / "dados" / "ultima_pagina_sei.txt"
 
-# CORREÇÃO: porta de depuração remota fixa (permite reconexão e leitura estável)
 PORTA_DEBUGGER_SEI = 9222
 
 LIMITE_TEXTO_IA = 6000
@@ -235,11 +230,6 @@ def _salvar_ultima_pagina_sei(url: str) -> None:
 
 
 def _endereco_debugger_chrome() -> str:
-    """
-    Verifica se já existe um Chrome do robô rodando com a porta de depuração.
-    CORREÇÃO: usa porta fixa (PORTA_DEBUGGER_SEI) — mais estável que ler
-    DevToolsActivePort de perfil que pode estar travado.
-    """
     try:
         with socket.create_connection(("127.0.0.1", PORTA_DEBUGGER_SEI), timeout=0.25):
             return f"127.0.0.1:{PORTA_DEBUGGER_SEI}"
@@ -248,7 +238,6 @@ def _endereco_debugger_chrome() -> str:
 
 
 def _salvar_porta_debugger_chrome(driver: webdriver.Chrome) -> None:
-    """Salva a porta de depuração usada (para referência)."""
     ARQUIVO_PORTA_DEBUGGER_SEI.parent.mkdir(parents=True, exist_ok=True)
     ARQUIVO_PORTA_DEBUGGER_SEI.write_text(str(PORTA_DEBUGGER_SEI), encoding="utf-8")
 
@@ -331,7 +320,6 @@ def _selecionar_documentos_modelo(
         if processo_normalizado not in metadados_por_processo:
             metadados_por_processo[processo_normalizado] = dict(registro.get("_metadados_pdf_referencia") or {})
             try:
-                # CORREÇÃO: normaliza o número do processo antes de consultar o banco
                 processo_norm_bd = normalizar_processo(processo) if processo else ""
                 metadados_por_processo[processo_normalizado].update(
                     obter_processo(processo_norm_bd) or {}
@@ -456,6 +444,9 @@ class GerenciadorSEI:
         self._tarefa_resultado = None
         self._tarefa_erro = ""
         self._tarefa_progresso: Dict[str, Any] = {}
+        # NOVO: resultados por chave de aba (usado pelo lote de solicitações)
+        self._resultados_por_chave: Dict[str, Any] = {}
+        self._chaves_por_id: Dict[str, str] = {}
 
     @classmethod
     def obter_instancia(cls):
@@ -484,11 +475,6 @@ class GerenciadorSEI:
         return True
 
     def abrir_navegador(self) -> webdriver.Chrome:
-        """
-        Abre o Chrome do robô com perfil EXCLUSIVO e porta de depuração fixa.
-        CORREÇÃO: nunca compartilha perfil com o Chrome do usuário; usa
-        --remote-debugging-port para permitir reconexão e leitura estável.
-        """
         with self._navegador_lock:
             if self.esta_conectado():
                 self.status = "CONECTADO"
@@ -496,13 +482,11 @@ class GerenciadorSEI:
 
             inicializar()
 
-            # 1. Tenta conectar a um Chrome do robô já em execução (porta fixa)
             endereco_debugger = _endereco_debugger_chrome()
             if endereco_debugger:
                 try:
                     opts = webdriver.ChromeOptions()
                     opts.add_experimental_option("debuggerAddress", endereco_debugger)
-                    # CORREÇÃO: detach=True mantém o navegador aberto mesmo se o driver desconectar
                     opts.add_experimental_option("detach", True)
                     service = Service()
                     self.driver = webdriver.Chrome(service=service, options=opts)
@@ -512,19 +496,11 @@ class GerenciadorSEI:
                     return self.driver
                 except WebDriverException as erro:
                     LOGGER.warning("Falha ao reconectar ao Chrome existente: %s", erro)
-                    # Prossegue para abrir um novo Chrome
 
-            # 2. Abre um novo Chrome com perfil EXCLUSIVO
             opts = webdriver.ChromeOptions()
-
-            # Perfil exclusivo do robô (nunca o mesmo do Chrome do usuário)
             PASTA_PERFIL_SEI.mkdir(parents=True, exist_ok=True)
             opts.add_argument(f"--user-data-dir={PASTA_PERFIL_SEI.resolve()}")
-
-            # Porta de depuração fixa (permite reconexão e leitura estável)
             opts.add_argument(f"--remote-debugging-port={PORTA_DEBUGGER_SEI}")
-
-            # Flags de estabilidade e anti-detecção
             opts.add_argument("--start-maximized")
             opts.add_argument("--disable-blink-features=AutomationControlled")
             opts.add_argument("--disable-background-timer-throttling")
@@ -542,9 +518,6 @@ class GerenciadorSEI:
             }
             opts.add_experimental_option("prefs", prefs)
             opts.add_experimental_option("excludeSwitches", ["enable-automation"])
-
-            # CORREÇÃO: detach=True mantém o navegador aberto mesmo se o
-            # processo Python/Selenium for encerrado ou desconectar.
             opts.add_experimental_option("detach", True)
 
             service = Service()
@@ -555,15 +528,8 @@ class GerenciadorSEI:
             return self.driver
 
     def fechar_navegador(self):
-        """
-        CORREÇÃO: com detach=True, o Chrome permanece aberto mesmo após
-        driver.quit(). Para fechar de verdade, é necessário encerrar o
-        processo Chrome ou usar driver.close() + matar o processo.
-        """
         if self.driver:
             try:
-                # Com detach=True, driver.quit() NÃO fecha o Chrome.
-                # Apenas desconecta o driver.
                 self.driver.quit()
             except Exception:
                 pass
@@ -684,6 +650,37 @@ class GerenciadorSEI:
     def iniciar_leitura_lista_background(self, progresso=None):
         return self._iniciar_tarefa_background("LISTA", self.ler_processos_lista_atual,
                                                kwargs={"progresso": progresso})
+
+    # NOVO: lote por chaves de aba (usado pelo app.py para preencher abas)
+    def iniciar_leitura_lista_por_chaves_background(
+        self, chaves_por_id: Dict[str, str]
+    ) -> Dict[str, Any]:
+        """
+        Lê a lista atual do SEI e grava cada resultado em self._resultados_por_chave[chave].
+        chaves_por_id: {id_procedimento: chave_aba}. O app.py drena via resultados_por_chave().
+        """
+        with self._tarefa_lock:
+            self._resultados_por_chave = {c: None for c in chaves_por_id.values()}
+            self._chaves_por_id = dict(chaves_por_id)
+
+        def _progresso(indice: int, total: int, resultado: Dict[str, Any]) -> None:
+            id_proc = str(resultado.get("id_procedimento") or "")
+            chave = chaves_por_id.get(id_proc)
+            if chave:
+                self._resultados_por_chave[chave] = resultado
+            self._atualizar_progresso(
+                f"{indice}/{total} — {resultado.get('numero_processo') or id_proc}",
+                indice / max(1, total),
+            )
+
+        return self._iniciar_tarefa_background(
+            "LISTA", self.ler_processos_lista_atual, kwargs={"progresso": _progresso}
+        )
+
+    # NOVO: drena os resultados por chave (thread-safe por leitura de dict)
+    def resultados_por_chave(self) -> Dict[str, Any]:
+        with self._tarefa_lock:
+            return dict(getattr(self, "_resultados_por_chave", {}) or {})
 
     def iniciar_leitura_processo_tela_background(self, permitir_ia_externa=False,
                                                  pesquisar_fontes_oficiais=False):
@@ -1115,7 +1112,7 @@ class GerenciadorSEI:
                     resultado["documentos_lidos"] = escopo.get("documentos_lidos", 0)
                     resultado["documentos_identificados"] = escopo.get("documentos_identificados", 0)
                     resultado["falhas_leitura"] = escopo.get("falhas_leitura") or leitura.get("falhas_leitura") or []
-                    resultado["sucesso"] = bool(leitura.get("sucesso") and escopo.get("sem_falhas_detectadas"))
+                    resultado["sucesso"] = bool(leitura.get("sucesso") and escopo.get("sem_falhas_detectadas", True))
                     resultado["mensagem"] = leitura.get("mensagem", "")
                     resultado["numero_processo"] = leitura.get("processo") or resultado["numero_processo"]
                     resultado["resumo"] = ia_resultado.get("resumo") or "A análise não gerou resumo; confira os documentos do processo."
@@ -1172,6 +1169,8 @@ class GerenciadorSEI:
             try:
                 if driver.current_url != url_lista:
                     driver.get(url_lista)
+                    WebDriverWait(driver, TIMEOUT_NAVEGACAO).until(
+                        EC.presence_of_element_located((By.TAG_NAME, "body")))
             except WebDriverException as erro:
                 falhas.append(f"Não foi possível confirmar o retorno à lista do SEI-RN: {erro}")
         total_sucesso = sum(item["sucesso"] for item in resultados)
@@ -1437,16 +1436,22 @@ class GerenciadorSEI:
         id_procedimento: str = "",
         numero_processo: str = "",
     ) -> Tuple[str, List[Dict[str, Any]], List[str], int]:
-        """
-        Percorre a árvore e só abre documentos cujo hash NÃO está no cache.
-        CORREÇÃO: usa obter_hash_documento para verificar cache antes de abrir,
-        e se o documento já está em cache, recupera o texto do cache para incluir
-        no texto_completo (evita perda de conteúdo em releituras).
-        """
         driver = self.driver
         docs = dados_arvore.get("documentos", [])
         textos, documentos_lidos, falhas = [], [], []
         pulados = 0
+        # CORREÇÃO: busca o cache uma única vez (evita N+1 queries no SQLite)
+        try:
+            cache_documentos = obter_documentos_sei_cache(
+                numero_processo=numero_processo, limite=500
+            ) or []
+        except Exception:
+            cache_documentos = []
+        indice_cache = {
+            (str(d.get("id_documento") or ""), str(d.get("nome_documento") or "")):
+                str(d.get("texto") or "")
+            for d in cache_documentos
+        }
         for doc in docs:
             id_doc = doc.get("id_documento") or ""
             nome_doc = doc["nome"]
@@ -1460,14 +1465,7 @@ class GerenciadorSEI:
 
             if hash_cache:
                 try:
-                    docs_cache = obter_documentos_sei_cache(
-                        numero_processo=numero_processo, limite=500
-                    ) or []
-                    texto_cache = ""
-                    for dc in docs_cache:
-                        if dc.get("id_documento") == id_doc and dc.get("nome_documento") == nome_doc:
-                            texto_cache = str(dc.get("texto") or "")
-                            break
+                    texto_cache = indice_cache.get((str(id_doc), str(nome_doc)), "")
                     pulados += 1
                     documentos_lidos.append({
                         "id_documento": id_doc,
@@ -1584,7 +1582,8 @@ class GerenciadorSEI:
         try:
             self._sair_iframes()
             driver.get(f"{URL_SEI}controlador.php?acao=procedimento_controlar")
-            time.sleep(2)
+            WebDriverWait(driver, TIMEOUT_NAVEGACAO).until(
+                EC.presence_of_element_located((By.TAG_NAME, "body")))
             self._fechar_overlays()
             try:
                 link = WebDriverWait(driver, 6).until(
@@ -1593,7 +1592,8 @@ class GerenciadorSEI:
                 )
                 if not self._clicar_seguro(link, "atribuídos a mim"):
                     erros.append("Não foi possível selecionar 'Atribuídos a mim' no SEI.")
-                time.sleep(2)
+                WebDriverWait(driver, TIMEOUT_NAVEGACAO).until(
+                    EC.presence_of_element_located((By.TAG_NAME, "body")))
             except TimeoutException:
                 texto_tela = driver.find_element(By.TAG_NAME, "body").text or ""
                 if "remover filtro de processos atribuídos a mim" not in texto_tela.casefold():
@@ -1619,7 +1619,8 @@ class GerenciadorSEI:
                                  or "processo sem identificador")
                 try:
                     driver.get(url)
-                    time.sleep(2)
+                    WebDriverWait(driver, TIMEOUT_NAVEGACAO).until(
+                        EC.presence_of_element_located((By.TAG_NAME, "body")))
                     res = self.capturar_processo_tela_atual(
                         permitir_ia_externa=permitir_ia_externa,
                         pesquisar_fontes_oficiais=pesquisar_fontes_oficiais,
